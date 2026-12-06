@@ -21,6 +21,10 @@ assert.deepEqual(JSON.parse(expand(override.http.script[0].argument)), { ...scri
 const parseOptions = new Function('$argument', `${parser}; return getXOptions();`);
 assert.equal(parseOptions(expand(override.http.script[0].argument)).video_save_method, 'system_share', 'Override default must reach the script');
 assert.equal(parseOptions(expand(override.http.script[0].argument, { ...defaults, video_save_method: 'browser' })).video_save_method, 'browser', 'Explicit browser download selection must be preserved');
+assert.equal(parseOptions(expand(override.http.script[0].argument)).close_video_panel_on_safari_open, true, 'Safari auto-close must default to on');
+assert.equal(parseOptions(expand(override.http.script[0].argument, { ...defaults, close_video_panel_on_safari_open: false })).close_video_panel_on_safari_open, false, 'Explicit opt-out must reach the script');
+assert.equal(parseOptions('{}').close_video_panel_on_safari_open, true, 'An omitted option must keep the default');
+for (const value of ['false', 0, null]) assert.equal(parseOptions(JSON.stringify({ close_video_panel_on_safari_open: value })).close_video_panel_on_safari_open, true, 'Invalid values must keep the default');
 assert.equal(parseOptions('{}').video_save_method, 'browser', 'Older overrides must retain browser downloads');
 assert.equal(parseOptions('{}').enable_image_tools, false, 'Older overrides must not enable the new image entry');
 assert.equal(parseOptions('{}').image_save_method, 'system_share');

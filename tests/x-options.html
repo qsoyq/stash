@@ -398,6 +398,7 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
         frame.remove();
     }
     await responseCheck(JSON.stringify(disabled), 'text/html', false);
+    await responseCheck(JSON.stringify({ ...disabled, close_video_panel_on_safari_open: true }), 'text/html', false);
     await responseCheck(undefined, 'text/html', true);
     await responseCheck('{', 'text/html', true);
     await responseCheck('{}', 'application/json', false);

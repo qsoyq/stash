@@ -34,19 +34,20 @@ module.exports = async function checkVideoTools(browser, engine, width) {
         <script>window.fetchBody=fetch('/i/api/graphql/early/TweetDetail').then(r=>r.json());var earlyXHR=new XMLHttpRequest();earlyXHR.open('GET','/i/api/graphql/xhr/TweetDetail');earlyXHR.send();</script>
         </head><body><main data-testid="primaryColumn">${article('101', quote)}${newArticle}${article('404')}${article('505')}${article('606')}${article('707')}${article('808').replace('<div data-testid="videoPlayer"><video controls playsinline></video></div>', '<div style="overflow:hidden;aspect-ratio:1"><div data-testid="previewInterstitial"><button data-testid="playButton">Play</button><img alt="" /></div></div>')}</main></body></html>`;
     try {
-        const render = async (body, enabled) => page.evaluate(async ({ source, body, enabled }) => {
+        const render = async (body, enabled, safariAutoClose) => page.evaluate(async ({ source, body, enabled, safariAutoClose }) => {
             const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
             const optionsCode = source.slice(source.indexOf('function getXOptions()'), source.indexOf('function removeAdsCode('));
             const defaults = new Function(`${optionsCode};return getXOptions();`)();
             const settings = Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, typeof value === 'boolean' ? false : value]));
             settings.enable_video_tools = enabled;
             settings.enable_escape_back = enabled;
+            settings.close_video_panel_on_safari_open = safariAutoClose;
             let result;
             await new AsyncFunction('$request', '$response', '$script', '$argument', '$done', source)(
                 { url: 'https://x.com/u/status/101' }, { headers: { 'content-type': 'text/html' }, body },
                 { type: 'response' }, JSON.stringify(settings), value => { result = value; });
             return result;
-        }, { source, body, enabled });
+        }, { source, body, enabled, safariAutoClose });
         const off = await render(html, false);
         assert.deepEqual(off, {}, 'All features disabled must pass the response through');
         const rewritten = (await render(html, true)).body;
@@ -236,7 +237,10 @@ module.exports = async function checkVideoTools(browser, engine, width) {
         assert.equal(await page.locator('[data-stash-x-video]:not(script)').count(), 0, 'Cleanup left video controls or panel behind');
         assert.equal(await page.evaluate(() => !!window.__stashXVideos), false);
         assert.deepEqual(errors, []);
-        if (width < 600) await checkOpenContexts(browser, engine, rewritten, high, low);
+        if (width < 600) {
+            const optOut = (await render(html, true, false)).body;
+            await checkOpenContexts(browser, engine, rewritten, optOut, high, low);
+        }
         console.log(`${engine.name()} ${width}px: PASS video injection, SSR/fetch/XHR, quotes, qualities, clipboard, download, late data, HLS, recycled rows, Escape and cleanup; screenshot ${screenshot}`);
     } catch (error) {
         console.error('Video fixture diagnostics:', JSON.stringify({ errors, state: await page.evaluate(() => ({ url: location.href, videos: !!window.__stashXVideos, blocker: !!window.__stashXBlocker, hosts: document.querySelectorAll('[data-stash-x-video]').length, articles: document.querySelectorAll('article').length, buttons: Array.from(document.querySelectorAll('[data-stash-x-video]')).map(host => { const b = host.shadowRoot?.querySelector('button'); return b ? [b.outerHTML, b.getBoundingClientRect().toJSON(), getComputedStyle(b).display, getComputedStyle(host).display] : null; }) })) }));
@@ -245,9 +249,11 @@ module.exports = async function checkVideoTools(browser, engine, width) {
 };
 
 
-async function checkOpenContexts(browser, engine, html, high, low) {
+async function checkOpenContexts(browser, engine, html, optOut, high, low) {
+    const iphone = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X)', platform: 'iPhone', touch: 5, standalone: true, safari: true };
     const profiles = [
-        { name: 'iPhone Home Screen', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X)', platform: 'iPhone', touch: 5, standalone: true, safari: true },
+        { name: 'iPhone Home Screen', ...iphone },
+        { name: 'iPhone Home Screen with auto-close off', ...iphone, autoClose: false },
         { name: 'iOS display mode', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X)', platform: 'iPhone', touch: 5, displayMode: true, safari: true },
         { name: 'iPad desktop identity', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 Version/18.5 Safari/605.1.15', platform: 'MacIntel', touch: 5, standalone: true, safari: true },
         { name: 'iPhone browser tab', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X)', platform: 'iPhone', touch: 5 },
@@ -273,11 +279,14 @@ async function checkOpenContexts(browser, engine, html, high, low) {
                     const link = event.composedPath().find(node => node instanceof HTMLAnchorElement && node.closest('.actions'));
                     if (!link) return;
                     window.openRequest = { href: link.href, target: link.target, trusted: event.isTrusted };
-                    // Desktop test runners cannot launch iOS applications.
-                    if (link.protocol === 'x-safari-https:') event.preventDefault();
+                    // Intercept after the app's click handler: desktop runners cannot launch iOS Safari.
+                    if (link.protocol === 'x-safari-https:') link.addEventListener('click', activation => {
+                        window.safariLinkCanceled = activation.defaultPrevented;
+                        activation.preventDefault();
+                    }, { once: true });
                 }, true);
             }, profile);
-            await page.route('https://x.com/**', route => route.fulfill(new URL(route.request().url()).pathname === '/u/status/101' ? { contentType: 'text/html; charset=utf-8', body: html } : { json: {} }));
+            await page.route('https://x.com/**', route => route.fulfill(new URL(route.request().url()).pathname === '/u/status/101' ? { contentType: 'text/html; charset=utf-8', body: profile.autoClose === false ? optOut : html } : { json: {} }));
             await page.route('https://video.twimg.com/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Original video</title>' }));
             await page.goto('https://x.com/u/status/101');
             await page.locator('#post-101').getByRole('button', { name: /^视频文件 · / }).first().tap();
@@ -292,8 +301,16 @@ async function checkOpenContexts(browser, engine, html, high, low) {
             await dialog.getByRole('button', { name: '复制地址', exact: true }).tap();
             assert.equal(await page.evaluate(() => window.copied.at(-1)), low, `${profile.name}: copy must retain HTTPS`);
             assert.equal(await open.getAttribute('rel'), 'noopener noreferrer');
-            if (profile.safari) await open.tap();
-            else {
+            if (profile.name === 'iPhone Home Screen') {
+                const artifacts = path.join(os.tmpdir(), 'stash-x-video-verification');
+                await mkdir(artifacts, { recursive: true });
+                await page.screenshot({ path: path.join(artifacts, `${engine.name()}-ios-standalone.png`) });
+                assert(await open.evaluate(link => link.scrollWidth <= link.clientWidth), 'Safari button label overflows');
+            }
+            if (profile.safari) {
+                await open.tap();
+                assert.equal(await page.evaluate(() => window.safariLinkCanceled), false, `${profile.name}: app canceled the native Safari handoff`);
+            } else {
                 const popupPromise = page.waitForEvent('popup');
                 await open.tap();
                 const popup = await popupPromise;
@@ -304,13 +321,8 @@ async function checkOpenContexts(browser, engine, html, high, low) {
             }
             assert.deepEqual(await page.evaluate(() => window.openRequest), { href: expectedURL(low), target: profile.safari ? '_self' : '_blank', trusted: true }, `${profile.name}: activation destination changed`);
             assert.equal(page.url(), 'https://x.com/u/status/101', `${profile.name}: opening replaced the X page`);
-            assert(await dialog.isVisible(), `${profile.name}: opening closed the video panel`);
-            if (profile.name === 'iPhone Home Screen') {
-                const artifacts = path.join(os.tmpdir(), 'stash-x-video-verification');
-                await mkdir(artifacts, { recursive: true });
-                await page.screenshot({ path: path.join(artifacts, `${engine.name()}-ios-standalone.png`) });
-                assert(await open.evaluate(link => link.scrollWidth <= link.clientWidth), 'Safari button label overflows');
-            }
+            const shouldClose = !!profile.safari && profile.autoClose !== false;
+            assert.equal(await dialog.isVisible(), !shouldClose, `${profile.name}: unexpected video panel visibility after opening`);
             assert.deepEqual(errors, []);
         } finally { await page.close(); }
     }

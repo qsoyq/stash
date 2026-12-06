@@ -57,6 +57,7 @@ function getXOptions() {
         hide_notification_badge: false,
         hide_show_posts_prompt: false,
         enable_video_tools: true,
+        close_video_panel_on_safari_open: true,
         enable_share_menu_download: false,
         video_save_method: 'browser',
         enable_image_tools: false,
@@ -1673,6 +1674,10 @@ function startVideoTools(options) {
         open.target = openInSafari ? '_self' : '_blank'
         open.rel = 'noopener noreferrer'
         open.className = 'primary'
+        if (openInSafari && options.close_video_panel_on_safari_open) {
+            // Close before iOS backgrounds the web app, without canceling the native link.
+            open.onclick = () => { if (open.hasAttribute('href')) closePanel() }
+        }
         const copy = iconButton('copy', '复制地址')
         const save = iconButton('download', '保存视频')
         const saveAll = iconButton('download', '保存全部')
@@ -2165,9 +2170,13 @@ function addDiagnosticFailureNotice(document, container) {
     container.appendChild(notice)
 }
 
+function hasEnabledXFeatures(options) {
+    const { close_video_panel_on_safari_open: _, ...features } = options
+    return Object.values(features).some(value => value === true)
+}
+
 function removeAds(document, options, diagnosticSource = null) {
-    const enabled = Object.values(options).some(value => value === true)
-    if (!enabled) return false
+    if (!hasEnabledXFeatures(options)) return false
     const script = document.createElement('script')
     const container = document.body || document.documentElement
     const settings = JSON.stringify(options).replace(/</g, '\\u003c')
@@ -2175,7 +2184,7 @@ function removeAds(document, options, diagnosticSource = null) {
     if (options.enable_video_tools || options.enable_share_menu_download || options.enable_image_tools) {
         const video = document.createElement('script')
         video.setAttribute('data-stash-x-video', 'bootstrap')
-        video.textContent = `window.__stashXVideoStatus={version:"20261125.1",phase:"starting"};try{(${startVideoTools.toString()})(${JSON.stringify({ enable_video_tools: options.enable_video_tools, enable_share_menu_download: options.enable_share_menu_download, video_save_method: options.video_save_method, enable_image_tools: options.enable_image_tools, image_save_method: options.image_save_method })});window.__stashXVideoStatus.phase="ready"}catch(e){window.__stashXVideoStatus.phase="error";window.__stashXVideoStatus.errorName=e.name;}`
+        video.textContent = `window.__stashXVideoStatus={version:"20261125.1",phase:"starting"};try{(${startVideoTools.toString()})(${JSON.stringify({ enable_video_tools: options.enable_video_tools, close_video_panel_on_safari_open: options.close_video_panel_on_safari_open, enable_share_menu_download: options.enable_share_menu_download, video_save_method: options.video_save_method, enable_image_tools: options.enable_image_tools, image_save_method: options.image_save_method })});window.__stashXVideoStatus.phase="ready"}catch(e){window.__stashXVideoStatus.phase="error";window.__stashXVideoStatus.errorName=e.name;}`
         const head = document.head || document.documentElement
         const firstScript = head.querySelector('script')
         if (firstScript) firstScript.before(video)
@@ -2212,6 +2221,7 @@ function removeAds(document, options, diagnosticSource = null) {
                 hide_notification_badge: options.hide_notification_badge,
                 hide_show_posts_prompt: options.hide_show_posts_prompt,
                 enable_video_tools: options.enable_video_tools,
+                close_video_panel_on_safari_open: options.close_video_panel_on_safari_open,
                 enable_share_menu_download: options.enable_share_menu_download,
                 video_save_method: options.video_save_method,
                 enable_image_tools: options.enable_image_tools,
@@ -2227,7 +2237,7 @@ function removeAds(document, options, diagnosticSource = null) {
 
 async function main() {
     const options = getXOptions()
-    if (!Object.values(options).some(value => value === true)) {
+    if (!hasEnabledXFeatures(options)) {
         $done({})
         return
     }
