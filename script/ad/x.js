@@ -84,9 +84,21 @@ function getXOptions() {
     return options
 }
 
+function getXNavigationSelectors() {
+    const legacyTopNav = "[data-testid='TopNavBar']"
+    const mobileTopNav = "main header.x-page-header-surface > [class~='sm:hidden'][class~='h-[53px]']:not(:has([role='tablist'], input, [role='search']))"
+    const mobileBottomBar = "[class*='--x-bottom-bar-offset'] > nav[class~='row-start-2']"
+    return {
+        legacyTopNav,
+        topNav: `${legacyTopNav}, ${mobileTopNav}`,
+        mobileBottomBar,
+        bottomBar: `[data-testid='BottomBar'], ${mobileBottomBar}`,
+    }
+}
+
 // Runs only in the injected browser script. Keep helpers inside this function
 // so serialization does not depend on Stash globals or external page libraries.
-function removeAdsCode(options) {
+function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomBar } = getXNavigationSelectors()) {
     window.__stashXBlocker?.destroy()
     const hiddenClass = 'x-ad-hidden'
     const sidebarClass = 'x-ad-empty-sidebar'
@@ -114,8 +126,8 @@ function removeAdsCode(options) {
         .${hiddenClass}, .${sidebarClass} { display: none !important; }
         ${simpleRules.map(([, selector]) => `${selector} { display: none !important; }`).join('\n')}
         ${options.hide_top_nav ? `
-        html.x-ad-hide-top-nav [data-testid='TopNavBar'] { display: none !important; }
-        @media (min-width: 1000px) { [data-testid='TopNavBar'] { display: none !important; } }
+        html.x-ad-hide-top-nav :is(${topNav}) { display: none !important; }
+        @media (min-width: 1000px) { ${legacyTopNav} { display: none !important; } }
         ` : ''}
         ${autoHideBottomBar ? `
         .x-ad-bottom-bar-autohide { transition: transform 0.2s ease, opacity 0.2s ease !important; }
@@ -229,6 +241,7 @@ function removeAdsCode(options) {
     }
 
     function bottomBarContainer(bar) {
+        if (bar.matches(mobileBottomBar)) return bar
         let target = bar
         for (;;) {
             if (window.getComputedStyle(target).position === 'fixed') return target
@@ -240,7 +253,7 @@ function removeAdsCode(options) {
     }
 
     function refreshBars() {
-        barNodes = Array.from(document.querySelectorAll("[data-testid='BottomBar']"))
+        barNodes = Array.from(document.querySelectorAll(bottomBar))
         const targets = new Set(barNodes.map(bottomBarContainer))
         bottomBarTargets.forEach(item => {
             if (!targets.has(item)) item.classList.remove('x-ad-bottom-bar-autohide', 'x-ad-bottom-bar-collapsed')
@@ -307,7 +320,7 @@ function removeAdsCode(options) {
                 if (!link.closest('header, article')) hide(link, 'bottom-grok')
             })
         }
-        if (options.hide_bottom_bar) find(root, "[data-testid='BottomBar']").forEach(bar => hide(navigationItem(bar), 'bottom-bar'))
+        if (options.hide_bottom_bar) find(root, bottomBar).forEach(bar => hide(bar.matches(mobileBottomBar) ? bar : navigationItem(bar), 'bottom-bar'))
         if (options.hide_nav_notifications || options.hide_notification_badge) {
             find(root, notificationLinks).forEach(link => {
                 if (link.closest('article')) return
@@ -462,10 +475,10 @@ function removeAdsCode(options) {
             const nodes = record.type === 'childList' ? [...record.addedNodes, ...record.removedNodes] : []
             if (nodes.length && nodes.every(node => node.nodeType === 1 && node.matches('script, style, [data-stash-layout-diagnostic]'))) continue
             changed = domDirty = true
-            if (barNodes.some(bar => target.contains(bar) || bar.contains(target)) || target.closest("[data-testid='BottomBar']")) barsDirty = true
+            if (barNodes.some(bar => target.contains(bar) || bar.contains(target)) || target.closest(bottomBar) || record.attributeName === 'class' && target.querySelector(bottomBar)) barsDirty = true
             if (record.type === 'childList') {
                 for (const node of nodes) {
-                    if (node.nodeType === 1 && (node.matches("[data-testid='BottomBar']") || node.querySelector("[data-testid='BottomBar']"))) barsDirty = true
+                    if (node.nodeType === 1 && (node.matches(bottomBar) || node.querySelector(bottomBar))) barsDirty = true
                 }
             }
             if (target === document.body || target === document.documentElement) {
@@ -2180,7 +2193,8 @@ function removeAds(document, options, diagnosticSource = null) {
     const script = document.createElement('script')
     const container = document.body || document.documentElement
     const settings = JSON.stringify(options).replace(/</g, '\\u003c')
-    script.textContent = `(${removeAdsCode.toString()})(${settings});`
+    const navigation = getXNavigationSelectors()
+    script.textContent = `(${removeAdsCode.toString()})(${settings}, ${JSON.stringify(navigation)});`
     if (options.enable_video_tools || options.enable_share_menu_download || options.enable_image_tools) {
         const video = document.createElement('script')
         video.setAttribute('data-stash-x-video', 'bootstrap')
@@ -2200,11 +2214,11 @@ function removeAds(document, options, diagnosticSource = null) {
             hiddenClass: 'x-ad-hidden',
             publicRoutes: ['/home', '/explore'],
             targets: {
-                topNav: "[data-testid='TopNavBar']",
+                topNav: navigation.topNav,
                 banner: "header[role='banner']",
                 primaryColumn: "[data-testid='primaryColumn']",
                 sidebarColumn: "[data-testid='sidebarColumn']",
-                bottomBar: "[data-testid='BottomBar']",
+                bottomBar: navigation.bottomBar,
                 bottomGrok: "nav a[href='/i/grok']:not(header a), [data-testid='BottomBar'] a[href='/i/grok']",
                 navNotifications: "a[data-testid='AppTabBar_Notifications_Link'], [data-testid='BottomBar'] a[href='/notifications']",
                 navMessages: "a[data-testid='AppTabBar_DirectMessage_Link'], [data-testid='BottomBar'] a[href='/messages'], [data-testid='BottomBar'] a[href^='/i/chat']",
