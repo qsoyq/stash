@@ -292,6 +292,36 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
         all.frame.remove();
     }
     for (const [autoHide, hideBar] of [[false, false], [true, false], [true, true]]) {
+        const page = await fixture({ ...disabled, hide_top_nav: autoHide, hide_bottom_bar_on_scroll: autoHide, hide_bottom_bar: hideBar }, '/home', 420);
+        page.doc.body.insertAdjacentHTML('beforeend', '<main style="height:5000px"><header class="x-page-header-surface"><div id="x-logo-row" class="grid h-[53px] sm:hidden">X</div><div role="tablist" id="x-timeline-tabs">For you</div></header></main><div id="x-sticky-controls" class="sticky bottom-[max(var(--x-bottom-bar-offset),var(--x-cookie-banner-clearance))]"><div><button id="x-floating-post">Post</button></div><nav class="row-start-2" id="x-bottom-nav"><a href="/home">Home</a></nav></div>');
+        page.update();
+        const { doc } = page;
+        const bottom = doc.getElementById('x-bottom-nav');
+        const scrollTo = y => { page.state.scrollY = y; (page.state.listeners.scroll || []).forEach(fn => fn()); page.flushFrames(); };
+        const collapsed = () => doc.getElementById('x-bottom-nav').classList.contains('x-ad-bottom-bar-collapsed');
+        assert(page.visible('x-logo-row') === !autoHide && page.visible('x-timeline-tabs'), 'New top row did not respect its switch or hid the timeline tabs');
+        assert(page.visible('x-bottom-nav') === !hideBar && !collapsed(), 'New bottom bar initial state is incorrect');
+        scrollTo(300);
+        assert(collapsed() === (autoHide && !hideBar), 'New bottom bar did not respect its scroll switch');
+        assert(page.visible('x-floating-post') && !doc.getElementById('x-sticky-controls').classList.contains('x-ad-bottom-bar-collapsed'), 'Hiding the new bottom bar affected the floating post button');
+        if (autoHide && !hideBar) {
+            bottom.replaceWith(bottom.cloneNode(true));
+            await Promise.resolve();
+            page.flushFrames();
+            assert(collapsed(), 'Replacement bottom navigation lost its collapsed state');
+            scrollTo(200);
+            assert(!collapsed(), 'New bottom navigation did not return on upward scroll');
+            scrollTo(300);
+            scrollTo(0);
+            assert(!collapsed(), 'New bottom navigation did not return at the top');
+        }
+        page.state.path = '/explore';
+        doc.getElementById('x-logo-row').innerHTML = '<input type="search" id="x-search" />';
+        page.update();
+        assert(page.visible('x-search'), 'New Explore search row was hidden');
+        page.frame.remove();
+    }
+    for (const [autoHide, hideBar] of [[false, false], [true, false], [true, true]]) {
         const options = { ...disabled, hide_bottom_bar_on_scroll: autoHide, hide_bottom_bar: hideBar, hide_floating_post_button: true };
         assert(defaults.hide_bottom_bar_on_scroll === true, 'Scroll auto-hide is not enabled by default');
         const page = await fixture(options, '/home', 420);
