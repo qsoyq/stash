@@ -157,6 +157,8 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
     const scopedLinks = paths => scopes.flatMap(scope => paths.map(path => `${scope} a[href${path}]`)).join(', ')
     const notificationLinks = "a[data-testid='AppTabBar_Notifications_Link'], " + scopedLinks(["='/notifications'", "='/notifications/'"])
     const messageLinks = "a[data-testid='AppTabBar_DirectMessage_Link'], " + scopedLinks(["='/messages'", "='/messages/'", "^='/i/chat'"])
+    const primaryButtons = "[data-testid='primaryColumn'] :is(button, [role='button'])"
+    const modernHomeButtons = "main:has(header.x-page-header-surface [role='tablist']) :is(button, [role='button'])"
     const showPostsPattern = /^(?:Show|显示|顯示)\s*[\d.,]+\s*[KkMm万萬]?\s*(?:posts?|Tweets?|(?:条|個|个|篇|則|则)?\s*(?:帖子|贴子|推文|貼文))$/
     const detailPattern = /^\/[^/]+\/status\/\d+(?:\/|$)/
     const managed = new Map()
@@ -317,7 +319,7 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
         }
         if (options.hide_bottom_grok && window.innerWidth < 1000) {
             find(root, "nav a[href='/i/grok'], [data-testid='BottomBar'] a[href='/i/grok']").forEach(link => {
-                if (!link.closest('header, article')) hide(link, 'bottom-grok')
+                if (!link.closest('header, article')) hide(link.closest(mobileBottomBar) ? navigationItem(link) : link, 'bottom-grok')
             })
         }
         if (options.hide_bottom_bar) find(root, bottomBar).forEach(bar => hide(bar.matches(mobileBottomBar) ? bar : navigationItem(bar), 'bottom-bar'))
@@ -344,15 +346,17 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
             })
         }
         if (options.hide_show_posts_prompt || options.hide_probable_spam_prompt) {
-            find(root, "[data-testid='primaryColumn'] [role='button'], [data-testid='primaryColumn'] button").forEach(button => {
-                if (button.closest('article')) return
+            const includeModernHome = options.hide_show_posts_prompt && path === '/home'
+            const buttons = includeModernHome ? primaryButtons + ', ' + modernHomeButtons : primaryButtons
+            find(root, buttons).forEach(button => {
+                if (button.closest('article, [role="article"]')) return
                 const text = button.textContent.replace(/\s+/g, ' ').trim()
                 if (options.hide_show_posts_prompt && showPostsPattern.test(text)) {
                     const cell = button.closest("[data-testid='cellInnerDiv']")
                     // A reused cell may contain both a prompt and a tweet: never hide the tweet.
                     hide(cell && !cell.querySelector('article') ? cell : button, 'show-posts')
                 }
-                if (options.hide_probable_spam_prompt && text === 'Show probable spam') hide(button, 'spam')
+                if (options.hide_probable_spam_prompt && text === 'Show probable spam' && button.matches(primaryButtons)) hide(button, 'spam')
             })
         }
         if (options.hide_automated_content) {
@@ -2161,7 +2165,7 @@ function startVideoTools(options) {
     if (document.readyState !== 'loading') readInitial()
 }
 
-const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
+const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-mobile-layout-test/script/browser/layout-diagnostics.js'
 
 async function loadLayoutDiagnosticsSource() {
     try {

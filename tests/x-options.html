@@ -291,6 +291,33 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
         assert(all.timers.length === 0 && all.doc.getElementById('x-ad-blocker-style'), 'Bottom navigation switches did not install event-driven updates');
         all.frame.remove();
     }
+    for (const enabled of [false, true]) {
+        const page = await fixture({ ...disabled, hide_top_nav: true, hide_show_posts_prompt: enabled, hide_bottom_grok: enabled, hide_nav_notifications: enabled, hide_nav_messages: enabled }, '/home', 420);
+        page.doc.body.insertAdjacentHTML('beforeend',
+            '<main><header class="x-page-header-surface"><div class="grid h-[53px] sm:hidden">X</div><div role="tablist" id="layout-tabs">For you</div></header>' +
+            '<button id="layout-prompt">显示 70 条帖子</button><div role="article"><button id="layout-post-button">显示 70 条帖子</button></div></main>' +
+            '<div class="bottom-[var(--x-bottom-bar-offset)]"><nav class="row-start-2" style="display:flex;width:390px">' +
+            '<div id="layout-home" style="flex:1;min-width:0"><a href="/home">Home</a></div><div id="layout-search" style="flex:1;min-width:0"><a href="/explore">Search</a></div>' +
+            '<div id="layout-grok-slot" style="flex:1;min-width:0"><a href="/i/grok">Grok</a></div><div style="flex:1;min-width:0"><a href="/notifications">Notifications</a></div>' +
+            '<div style="flex:1;min-width:0"><a href="/i/chat">Chat</a></div></nav></div>');
+        page.update();
+        assert(page.visible('layout-prompt') === !enabled && page.visible('layout-tabs') && page.visible('layout-post-button'), 'New Home prompt ignored its switch or hid unrelated controls');
+        assert(page.visible('layout-grok-slot') === !enabled, 'Hidden Grok left a mobile navigation slot');
+        const width = id => page.doc.getElementById(id).getBoundingClientRect().width;
+        assert(width('layout-home') === (enabled ? 195 : 78) && width('layout-home') === width('layout-search'), 'Remaining nav entries did not evenly fill the bar');
+        if (enabled) {
+            const prompt = page.doc.getElementById('layout-prompt');
+            prompt.firstChild.data = '加载更多';
+            await Promise.resolve();
+            page.flushFrames();
+            assert(page.visible('layout-prompt'), 'Recycled Home prompt stayed hidden');
+            prompt.firstChild.data = 'Show 12 posts';
+            await Promise.resolve();
+            page.flushFrames();
+            assert(!page.visible('layout-prompt'), 'Updated Home prompt was not hidden');
+        }
+        page.frame.remove();
+    }
     for (const [autoHide, hideBar] of [[false, false], [true, false], [true, true]]) {
         const page = await fixture({ ...disabled, hide_top_nav: autoHide, hide_bottom_bar_on_scroll: autoHide, hide_bottom_bar: hideBar }, '/home', 420);
         page.doc.body.insertAdjacentHTML('beforeend', '<main style="height:5000px"><header class="x-page-header-surface"><div id="x-logo-row" class="grid h-[53px] sm:hidden">X</div><div role="tablist" id="x-timeline-tabs">For you</div></header></main><div id="x-sticky-controls" class="sticky bottom-[max(var(--x-bottom-bar-offset),var(--x-cookie-banner-clearance))]"><div><button id="x-floating-post">Post</button></div><nav class="row-start-2" id="x-bottom-nav"><a href="/home">Home</a></nav></div>');
