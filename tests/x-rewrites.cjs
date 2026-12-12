@@ -110,6 +110,23 @@ for (const [operation, input] of [['TweetDetail', detail], ['UserTweets', profil
     assert.deepEqual(rewrite(operation, input).data.nested.entries.map(item => item.entryId), ['normal']);
     passed++;
 }
+const reply = { item: { content: { tweet_results: { quoted_status_result: { promotedMetadata: {} } } } } };
+const adReply = { item: { content: { promotedMetadata: {} } } };
+const legacyAdReply = detail.data.nested.entries[1].content.items[0];
+const thread = (...items) => ({ entry_id: 'thread', content: { __typename: 'TimelineTimelineModule', items } });
+const page = entries => ({ data: { timeline: { instructions: [{ entries }] } } });
+const mixedPage = page([...modernEntries, thread(adReply, reply, legacyAdReply), thread(adReply), thread()]);
+const cleanPage = page([cursor, organic, thread(reply), thread()]);
+for (const operation of ['TweetDetail', 'UserTweets', 'UserTweetsAndReplies']) {
+    for (const base of ['https://api.x.com/graphql/', 'https://x.com/i/api/graphql/']) {
+        const url = base + 'query-id/' + operation;
+        assert.deepEqual(rewriteUrl(url, mixedPage), cleanPage);
+        assert.deepEqual(rewriteUrl(url + '?variables=example', mixedPage, { ...defaults, block_ads_and_recommendations: false }), mixedPage);
+        assert.deepEqual(rewriteUrl(url, cleanPage), cleanPage);
+        assert.deepEqual(rewriteUrl(url, { data: null }), { data: null });
+        passed += 4;
+    }
+}
 const header = override.http['header-rewrite'][0];
 assert(new RegExp(expand(header).split(' ')[0]).test('https://x.com/home'));
 assert(!new RegExp(expand(header, { ...defaults, csp_policy: '^$' }).split(' ')[0]).test('https://x.com/home'));

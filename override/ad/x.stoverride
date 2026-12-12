@@ -3,7 +3,7 @@ desc: |-
     参数功能需要 Stash 5.0+（iOS、tvOS、macOS）
     可在覆写详情 → 参数中调整，修改后请刷新已打开的 X 页面
 
-    1. 屏蔽广告与推荐（默认开）：过滤首页和评论广告、置顶/社区/创作者/关注推荐及 Premium 订阅推广
+    1. 屏蔽广告与推荐（默认开）：过滤首页、评论区和个人主页广告、置顶/社区/创作者/关注推荐及 Premium 订阅推广
     2. 隐藏新推文提示（默认开）
     3. 隐藏「显示 N 帖子」提示（默认关）：隐藏时间线顶部的新帖子加载条，刷新页面后可看到新帖子
     4. 隐藏顶部导航（默认开）：保留桌面左侧导航和移动端搜索页的搜索框
@@ -48,7 +48,7 @@ arguments:
     block_ads_and_recommendations:
         type: switch
         title: 广告与推荐 · 屏蔽广告与推荐
-        description: 同时过滤首页和评论广告、置顶/社区/创作者/关注推荐，以及时间线和右侧栏的 Premium 订阅推广；不影响左侧 Premium 导航入口
+        description: 同时过滤首页、评论区和个人主页广告、置顶/社区/创作者/关注推荐，以及时间线和右侧栏的 Premium 订阅推广；不影响左侧 Premium 导航入口
         default: true
     hide_new_tweets_alert:
         type: switch
@@ -258,9 +258,7 @@ http:
     body-rewrite:
         - ^https?://(x\.com/i/api|api\.x\.com)/graphql/[^/]+/HomeTimeline.*$ response-jq if ${args.block_ads_and_recommendations|json} and (.data.home.home_timeline_urt.instructions|type)=="array" then .data.home.home_timeline_urt.instructions |= map(if (.entries|type)=="array" then .entries |= map(select(.content?.itemContent?.promotedMetadata==null and .content?.content?.promotedMetadata==null and ((.content?.clientEventInfo?.component // .content?.client_event_info?.component) as $c | ["for_you_promoted","for_you_pinned","community_to_join","suggest_who_to_subscribe","suggest_who_to_follow","premium-plus-upsell-prompt"] | index($c) | not))) else . end) else . end
         - ^https?://(x\.com/i/api|api\.x\.com)/graphql/[^/]+/HomeTimeline.*$ response-jq if ${args.hide_new_tweets_alert|json} and (.data.home.home_timeline_urt.instructions|type)=="array" then .data.home.home_timeline_urt.instructions |= map(select((.alertType // .alert_type)!="NewTweets")) else . end
-        - ^https?://x\.com/i/api/graphql/[^/]+/TweetDetail.*$ response-jq if ${args.block_ads_and_recommendations|json} then walk(if type=="object" and (.entries|type)=="array" then .entries |= map(select(.content?.items[0]?.item?.itemContent?.promotedMetadata==null)) else . end) else . end
-        - ^https://x\.com/i/api/graphql/[^/]+/UserTweets(\?|$) response-jq if ${args.block_ads_and_recommendations|json} then walk(if type=="object" and (.entries|type)=="array" then .entries |= map(select(.content?.clientEventInfo?.component!="suggest_who_to_follow")) else . end) else . end
-        - ^https://x\.com/i/api/graphql/[^/]+/UserTweetsAndReplies(\?|$) response-jq if ${args.block_ads_and_recommendations|json} then walk(if type=="object" and (.entries|type)=="array" then .entries |= map(select(.content?.clientEventInfo?.component!="suggest_who_to_follow")) else . end) else . end
+        - '^https?://(x\.com/i/api|api\.x\.com)/graphql/[^/]+/(TweetDetail|UserTweets|UserTweetsAndReplies)(\?|$) response-jq if ${args.block_ads_and_recommendations|json} then def blocked: if type=="object" then (.promotedMetadata!=null or .itemContent.promotedMetadata!=null or .content.promotedMetadata!=null or ((.clientEventInfo.component // .client_event_info.component) as $c | ["for_you_promoted","suggest_who_to_follow"] | index($c)!=null)) else false end; def clean: select(.content | blocked | not) | if (.content.items|type)=="array" and (.content.items|length)>0 then .content.items |= map(select((.item // .) | blocked | not)) | select(.content.items|length>0) else . end; walk(if type=="object" and (.entries|type)=="array" then .entries |= map(. as $entry | try clean catch $entry) else . end) else . end'
     header-rewrite:
         - ${args.csp_policy} response-del content-security-policy
     script:
