@@ -107,6 +107,12 @@ try {
         assert(backs === 1, 'Main tweet text did not navigate');
         start();
         assert(doubleClick().defaultPrevented && backs === 1, 'Mouse double-click failed');
+        document.body.insertAdjacentHTML('beforeend', '<main class="max-w-(--x-main-column-width)"><div role="article"><a class="pointer-events-none" href="/u/status/123"></a><article role="none"><div id="modern-text">Post</div><div data-slot="embedded-tweet-frame" id="modern-quote">Quote</div></article></div><div role="article"><a class="pointer-events-none" href="/u/status/456"></a><article role="none" id="modern-reply">Reply</article></div></main>');
+        start();
+        doubleClick('modern-quote'); doubleClick('modern-reply');
+        assert(backs === 0, 'Modern quote or reply navigated');
+        assert(doubleClick('modern-text').defaultPrevented && backs === 1, 'Modern main post was not identified');
+        element('modern-text').closest('main').remove();
         for (const id of ['like-label', 'link', 'photo', 'player', 'quote', 'card', 'reply-text', 'unknown-cell', 'input', 'textarea', 'editable', 'sidebar']) {
             start(); doubleClick(id);
             tap(id); tap(id);

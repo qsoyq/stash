@@ -87,9 +87,13 @@ function getXOptions() {
 function getXNavigationSelectors() {
     const legacyTopNav = "[data-testid='TopNavBar']"
     const mobileTopNav = "main header.x-page-header-surface > [class~='sm:hidden'][class~='h-[53px]']:not(:has([role='tablist'], input, [role='search']))"
-    const mobileBottomBar = "[class*='--x-bottom-bar-offset'] > nav[class~='row-start-2']"
+    const primaryColumn = ":is([data-testid='primaryColumn'], main[class*='--x-main-column-width'])"
+    const sidebarColumn = ":is([data-testid='sidebarColumn'], main[class*='--x-main-column-width'] + aside)"
+    const mobileControls = "[class*='--x-bottom-bar-offset']"
+    const mobileBottomBar = `${mobileControls} > nav[class~='row-start-2']`
     return {
         legacyTopNav,
+        primaryColumn, sidebarColumn, mobileControls,
         topNav: `${legacyTopNav}, ${mobileTopNav}`,
         mobileBottomBar,
         bottomBar: `[data-testid='BottomBar'], ${mobileBottomBar}`,
@@ -98,7 +102,7 @@ function getXNavigationSelectors() {
 
 // Runs only in the injected browser script. Keep helpers inside this function
 // so serialization does not depend on Stash globals or external page libraries.
-function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomBar } = getXNavigationSelectors()) {
+function removeAdsCode(options, { primaryColumn, sidebarColumn, mobileControls, legacyTopNav, topNav, mobileBottomBar, bottomBar } = getXNavigationSelectors()) {
     window.__stashXBlocker?.destroy()
     const hiddenClass = 'x-ad-hidden'
     const sidebarClass = 'x-ad-empty-sidebar'
@@ -111,14 +115,14 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
         ['hide_nav_premium', "header a[aria-label='Premium'], header a[href='/i/premium_sign_up']"],
         ['hide_nav_verified_orgs', "header a[aria-label='Verified Orgs'], header a[href='/i/verified-orgs-signup']"],
         ['hide_nav_jobs', "header a[aria-label='Jobs'], header a[href='/jobs']"],
-        ['hide_account_menu', "header button[aria-label='Account menu'], header [data-testid='SideNav_AccountSwitcher_Button']"],
-        ['hide_floating_post_button', "[data-testid='FloatingActionButtonBase']"],
+        ['hide_account_menu', "header button:is([aria-label='Account menu'], [aria-label='账号菜单'], [aria-label='帳號選單']), header [data-testid='SideNav_AccountSwitcher_Button']"],
+        ['hide_floating_post_button', `[data-testid='FloatingActionButtonBase'], ${mobileControls}:has(> nav.row-start-2) > button.row-start-1.size-12:has(> svg)`],
         ['hide_grok_drawer', "[data-testid='GrokDrawer']"],
-        ['hide_grok_actions', "button[aria-label='Grok actions']"],
-        ['hide_translate_button', "button[aria-label='Translate post']"],
+        ['hide_grok_actions', "button[aria-label='Grok actions'], [role='article'] [class~='@container/post'] button:has(svg path[d^='m9.27 15.28 7.98-5.92'])"],
+        ['hide_translate_button', "button[aria-label='Translate post'], [role='article'] button:is([aria-label='翻译帖子'], [aria-label='翻譯貼文'], [aria-label='Translate Tweet'])"],
         ['hide_reply_permissions', "[data-testid='tweetReplyRestrictions'], [data-testid='reply-restrictions']"],
-        ['hide_sidebar_trends', "[data-testid='sidebarColumn'] [data-testid='trend'], [data-testid='sidebarColumn'] [data-testid='trends']"],
-        ['block_ads_and_recommendations', "[data-testid='sidebarColumn'] [data-testid='premium-signup'], [data-testid='sidebarColumn'] [data-testid='super-upsell-UpsellCardRenderProperties']"],
+        ['hide_sidebar_trends', `${sidebarColumn} :is([data-testid='trend'], [data-testid='trends'])`],
+        ['block_ads_and_recommendations', `${sidebarColumn} :is([data-testid='premium-signup'], [data-testid='super-upsell-UpsellCardRenderProperties'])`],
     ].filter(([key]) => options[key])
     const style = document.createElement('style')
     style.id = 'x-ad-blocker-style'
@@ -140,6 +144,12 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
         ` : ''}
         ${options.enable_custom_layout ? `
         @media (min-width: 1000px) {
+            [class~='group/app-frame'] { --stash-column-width: ${options.page_width_vw}vw; }
+            html.x-ad-home-layout [class~='group/app-frame'] { --stash-column-width: ${options.home_width_vw}vw; }
+            [class~='group/app-frame'] .grid[class*='--x-main-column-width'] {
+                --x-main-column-width: var(--stash-column-width) !important;
+            }
+            main[class*='--x-main-column-width'] { --x-timeline-max-width: 100% !important; }
             div[data-testid='primaryColumn'] {
                 width: ${options.page_width_vw}vw !important;
                 max-width: 100% !important;
@@ -157,7 +167,7 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
     const scopedLinks = paths => scopes.flatMap(scope => paths.map(path => `${scope} a[href${path}]`)).join(', ')
     const notificationLinks = "a[data-testid='AppTabBar_Notifications_Link'], " + scopedLinks(["='/notifications'", "='/notifications/'"])
     const messageLinks = "a[data-testid='AppTabBar_DirectMessage_Link'], " + scopedLinks(["='/messages'", "='/messages/'", "^='/i/chat'"])
-    const primaryButtons = "[data-testid='primaryColumn'] :is(button, [role='button'])"
+    const primaryButtons = `${primaryColumn} :is(button, [role='button'])`
     const modernHomeButtons = "main:has(header.x-page-header-surface [role='tablist']) :is(button, [role='button'])"
     const showPostsPattern = /^(?:Show|显示|顯示)\s*[\d.,]+\s*[KkMm万萬]?\s*(?:posts?|Tweets?|(?:条|個|个|篇|則|则)?\s*(?:帖子|贴子|推文|貼文))$/
     const detailPattern = /^\/[^/]+\/status\/\d+(?:\/|$)/
@@ -198,16 +208,23 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
     function backRegion(target) {
         const current = new URL(window.location.href).pathname.replace(/\/$/, '')
         if (destroyed || document.visibilityState === 'hidden' || !/^\/(?:[^/]+\/status|i\/web\/status)\/\d+$/.test(current)) return null
-        if (!(target instanceof Element) || !target.isConnected || !target.closest("[data-testid='primaryColumn']")) return null
+        if (!(target instanceof Element) || !target.isConnected || !target.closest(primaryColumn)) return null
         const editable = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'
-        const excluded = `a, button, ${editable}, [role='button'], [role='link'], [role='menuitem'], [role='slider'], [role='checkbox'], [role='switch'], [role='tab'], img, video, audio, iframe, canvas, [data-testid='tweetPhoto'], [data-testid='videoPlayer'], [data-testid='card.wrapper'], [data-testid='quoteTweet'], [data-stash-layout-diagnostic], [data-stash-x-video]`
+        const excluded = `a, button, ${editable}, [role='button'], [role='link'], [role='menuitem'], [role='slider'], [role='checkbox'], [role='switch'], [role='tab'], [data-slot='embedded-tweet-frame'], [class~='group/slides'], img, video, audio, iframe, canvas, [data-testid='tweetPhoto'], [data-testid='videoPlayer'], [data-testid='card.wrapper'], [data-testid='quoteTweet'], [data-stash-layout-diagnostic], [data-stash-x-video]`
         if (target.closest(excluded) || document.activeElement?.closest(editable) || window.getSelection()?.toString().trim()) return null
         const overlays = document.querySelectorAll('[role="dialog"], [role="menu"], [aria-modal="true"]')
         if (Array.from(overlays).some(element => element.getClientRects().length && window.getComputedStyle(element).visibility !== 'hidden')) return null
-        const article = target.closest('article')
+        const frame = target.closest("[role='article']")
+        const overlay = frame?.querySelector(':scope > a.pointer-events-none[href^="/"]')
+        if (overlay && target.closest('article')?.parentElement?.closest('article')) return null
+        if (overlay && !frame.parentElement?.closest("article, [role='article']")) {
+            const url = new URL(overlay.getAttribute('href'), window.location.href)
+            return url.origin === new URL(window.location.href).origin && url.pathname.replace(/\/$/, '') === current ? frame : null
+        }
+        const article = target.closest("article, [role='article']")
         if (article) {
             const permalink = Array.from(article.querySelectorAll('a[href]')).some(link =>
-                link.closest('article') === article && !link.parentElement.closest("[role='link'], [data-testid='quoteTweet']") && link.querySelector('time') &&
+                link.closest("article, [role='article']") === article && !link.parentElement.closest("[role='link'], [data-testid='quoteTweet']") && link.querySelector('time') &&
                 new URL(link.getAttribute('href'), window.location.href).pathname.replace(/\/$/, '') === current)
             return permalink ? article : null
         }
@@ -334,15 +351,23 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
             if (!link.closest('article')) hide(navigationItem(link), 'messages')
         })
         if (options.block_ads_and_recommendations) {
-            find(root, "[data-testid='sidebarColumn'] a[href^='/i/premium_sign_up']").forEach(link => hide(link.closest('aside, section') || link, 'premium'))
-            find(root, "[data-testid='sidebarColumn'] aside").forEach(card => {
+            find(root, `${sidebarColumn} a[href^='/i/premium_sign_up']`).forEach(link => {
+                const card = link.closest('aside, section')
+                hide(card && !card.matches(sidebarColumn) ? card : link, 'premium')
+            })
+            find(root, `${sidebarColumn} aside`).forEach(card => {
                 if (card.querySelector("[data-testid='UserCell']")) hide(card, 'recommendation')
             })
         }
-        if (options.hide_sidebar_trends) find(root, "[data-testid='sidebarColumn'] [data-testid='trend']").forEach(trend => hide(trend.closest('section') || trend, 'trends'))
+        if (options.hide_sidebar_trends) find(root, `${sidebarColumn} [data-testid='trend']`).forEach(trend => hide(trend.closest('section') || trend, 'trends'))
         if (options.hide_reply_permissions && detailPattern.test(path)) {
-            find(root, "[data-testid='primaryColumn'] [aria-live='polite']").forEach(region => {
-                if (!region.closest('article') && ['Who can reply', '谁可以回复', '誰可以回覆'].includes(region.textContent.trim())) hide(region, 'reply-permissions')
+            find(root, `${primaryColumn} [aria-live='polite']`).forEach(region => {
+                if (!region.closest("article, [role='article']") && ['Who can reply', '谁可以回复', '誰可以回覆'].includes(region.textContent.trim())) hide(region, 'reply-permissions')
+            })
+        }
+        if (options.hide_translate_button) {
+            find(root, "[role='article'] article :is(button, [role='button'])").forEach(button => {
+                if (!button.closest("[data-testid='tweetText'], .whitespace-pre-wrap") && ['Translate post', '翻译帖子', '翻譯貼文'].includes(button.textContent.trim())) hide(button, 'translate')
             })
         }
         if (options.hide_show_posts_prompt || options.hide_probable_spam_prompt) {
@@ -356,13 +381,13 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
                     // A reused cell may contain both a prompt and a tweet: never hide the tweet.
                     hide(cell && !cell.querySelector('article') ? cell : button, 'show-posts')
                 }
-                if (options.hide_probable_spam_prompt && text === 'Show probable spam' && button.matches(primaryButtons)) hide(button, 'spam')
+                if (options.hide_probable_spam_prompt && ['Show probable spam', '显示可能的垃圾回复', '顯示可能的垃圾回覆'].includes(text) && button.matches(primaryButtons)) hide(button, 'spam')
             })
         }
         if (options.hide_automated_content) {
             // Text in tweetText or an unstructured article is not metadata. Prefer
             // explicit automation labels, with author metadata as a narrow fallback.
-            find(root, "[data-testid='primaryColumn'] [data-testid='automationLabel'], [data-testid='primaryColumn'] [data-testid='automatedLabel'], [data-testid='primaryColumn'] [data-testid='User-Name'] span").forEach(label => {
+            find(root, `${primaryColumn} :is([data-testid='automationLabel'], [data-testid='automatedLabel'], [data-testid='User-Name'] span)`).forEach(label => {
                 if (label.closest("[data-testid='tweetText']") || label.textContent.trim() !== 'Automated') return
                 const article = label.closest('article')
                 if (article && !article.parentElement?.closest('article')) hide(article.closest("[data-testid='cellInnerDiv']") || article, 'automated')
@@ -429,8 +454,8 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
                 setClass(header, hiddenClass, reasons.size > 0)
             })
         }
-        column = document.querySelector("[data-testid='primaryColumn']")
-        sidebar = document.querySelector("[data-testid='sidebarColumn']")
+        column = document.querySelector(primaryColumn)
+        sidebar = document.querySelector(sidebarColumn)
         sidebarTargets.forEach(old => { if (old !== sidebar) { setClass(old, sidebarClass, false); sidebarTargets.delete(old) } })
         // WebKit can report display:none for descendants of our collapsed sidebar.
         // Remove only our hiding class before measuring the site's own content.
@@ -465,11 +490,13 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
 
     function addRoot(element) {
         if (!element?.isConnected) return
-        const boundary = element.closest("[data-testid='cellInnerDiv'], [data-testid='sidebarColumn'], header, nav, [data-testid='BottomBar'], [data-testid='primaryColumn']") || element
+        const boundary = element.closest(`[data-testid='cellInnerDiv'], ${sidebarColumn}, header, nav, [data-testid='BottomBar'], [data-testid='primaryColumn'], [role='article']`) || element.closest("button, [role='button']") || element
         for (const existing of roots) if (existing.contains(boundary)) return
         for (const existing of roots) if (boundary.contains(existing)) roots.delete(existing)
         roots.add(boundary)
     }
+
+    const layoutElements = `header, ${primaryColumn}, ${sidebarColumn}`
 
     function mutations(records) {
         let changed = false
@@ -490,10 +517,10 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
                 added.forEach(addRoot)
                 if (record.type === 'attributes') layoutDirty = true
             } else addRoot(target)
-            if (nodes.some(node => node.nodeType === 1 && (node.matches("header, [data-testid='primaryColumn'], [data-testid='sidebarColumn']") || node.querySelector("header, [data-testid='primaryColumn'], [data-testid='sidebarColumn']")))) layoutDirty = true
+            if (nodes.some(node => node.nodeType === 1 && (node.matches(layoutElements) || node.querySelector(layoutElements)))) layoutDirty = true
             // Timeline text updates do not change horizontal layout. Header/sidebar,
             // structural changes and external styles can change available column space.
-            if (target.closest("header, [data-testid='sidebarColumn']") || target === column || record.type === 'attributes' && ['style', 'class'].includes(record.attributeName) || !column?.isConnected) layoutDirty = true
+            if (target.closest(`header, ${sidebarColumn}`) || target === column || target === column?.parentElement || record.type === 'attributes' && ['style', 'class'].includes(record.attributeName) || !column?.isConnected) layoutDirty = true
         }
         if (changed) schedule()
     }
@@ -960,6 +987,7 @@ function startVideoTools(options) {
     function apiRequest(url) {
         try {
             const parsed = new URL(url, location.href)
+            if (parsed.origin === 'https://api.x.com') return parsed.pathname.startsWith('/graphql/')
             return parsed.origin === location.origin && /^\/i\/api\/(?:graphql|2)\//.test(parsed.pathname)
         } catch (_) { return false }
     }
@@ -1015,6 +1043,11 @@ function startVideoTools(options) {
     }
 
     function identifyContext(scope) {
+        if (scope.matches('article[role="none"]')) {
+            const overlay = scope.parentElement?.querySelector(':scope[role="article"] > a.pointer-events-none[href]')
+            const id = postId(overlay?.href)
+            if (id) return { id, method: 'permalink' }
+        }
         // Quote frames keep their display permalink here even when a nested
         // article also links to the original source of a reused video.
         for (const attribute of ['data-href', 'href']) {
@@ -1289,7 +1322,7 @@ function startVideoTools(options) {
         while (mount !== scope && !nodes.every(node => mount.contains(node))) mount = mount.parentElement
         // A tool is not a carousel slide. Escape the native swipeable list
         // before walking its outer layout, including mixed photo/video posts.
-        const carousel = mount.closest('[data-testid="ScrollSnap-SwipeableList"], [data-testid="ScrollSnap-List"]')
+        const carousel = mount.closest('[data-testid="ScrollSnap-SwipeableList"], [data-testid="ScrollSnap-List"], [class~="group/slides"]')
         if (carousel && scope.contains(carousel)) mount = carousel
         while (mount !== scope && mount.parentElement && mount.parentElement !== scope) {
             const parent = mount.parentElement
@@ -2202,7 +2235,7 @@ function removeAds(document, options, diagnosticSource = null) {
     if (options.enable_video_tools || options.enable_share_menu_download || options.enable_image_tools) {
         const video = document.createElement('script')
         video.setAttribute('data-stash-x-video', 'bootstrap')
-        video.textContent = `window.__stashXVideoStatus={version:"20261125.1",phase:"starting"};try{(${startVideoTools.toString()})(${JSON.stringify({ enable_video_tools: options.enable_video_tools, close_video_panel_on_safari_open: options.close_video_panel_on_safari_open, enable_share_menu_download: options.enable_share_menu_download, video_save_method: options.video_save_method, enable_image_tools: options.enable_image_tools, image_save_method: options.image_save_method })});window.__stashXVideoStatus.phase="ready"}catch(e){window.__stashXVideoStatus.phase="error";window.__stashXVideoStatus.errorName=e.name;}`
+        video.textContent = `window.__stashXVideoStatus={version:"20261212.1",phase:"starting"};try{(${startVideoTools.toString()})(${JSON.stringify({ enable_video_tools: options.enable_video_tools, close_video_panel_on_safari_open: options.close_video_panel_on_safari_open, enable_share_menu_download: options.enable_share_menu_download, video_save_method: options.video_save_method, enable_image_tools: options.enable_image_tools, image_save_method: options.image_save_method })});window.__stashXVideoStatus.phase="ready"}catch(e){window.__stashXVideoStatus.phase="error";window.__stashXVideoStatus.errorName=e.name;}`
         const head = document.head || document.documentElement
         const firstScript = head.querySelector('script')
         if (firstScript) firstScript.before(video)
@@ -2220,15 +2253,19 @@ function removeAds(document, options, diagnosticSource = null) {
             targets: {
                 topNav: navigation.topNav,
                 banner: "header[role='banner']",
-                primaryColumn: "[data-testid='primaryColumn']",
-                sidebarColumn: "[data-testid='sidebarColumn']",
+                primaryColumn: navigation.primaryColumn,
+                sidebarColumn: navigation.sidebarColumn,
                 bottomBar: navigation.bottomBar,
                 bottomGrok: "nav a[href='/i/grok']:not(header a), [data-testid='BottomBar'] a[href='/i/grok']",
-                navNotifications: "a[data-testid='AppTabBar_Notifications_Link'], [data-testid='BottomBar'] a[href='/notifications']",
-                navMessages: "a[data-testid='AppTabBar_DirectMessage_Link'], [data-testid='BottomBar'] a[href='/messages'], [data-testid='BottomBar'] a[href^='/i/chat']",
+                navNotifications: "a[data-testid='AppTabBar_Notifications_Link'], :is(nav, [data-testid='BottomBar']) a[href='/notifications']",
+                navMessages: "a[data-testid='AppTabBar_DirectMessage_Link'], :is(nav, [data-testid='BottomBar']) a[href='/messages'], :is(nav, [data-testid='BottomBar']) a[href^='/i/chat']",
             },
             settings: {
                 hide_top_nav: options.hide_top_nav,
+                hide_bottom_grok: options.hide_bottom_grok,
+                hide_floating_post_button: options.hide_floating_post_button,
+                hide_grok_actions: options.hide_grok_actions,
+                hide_translate_button: options.hide_translate_button,
                 hide_home_composer: options.hide_home_composer,
                 enable_custom_layout: options.enable_custom_layout,
                 center_primary_column: options.center_primary_column,

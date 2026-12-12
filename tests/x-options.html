@@ -118,6 +118,31 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
         const update = () => { frame.style.width = `${state.width}px`; browser.__stashXBlocker?.refresh(); flushFrames(); };
         return { frame, doc, timers, state, visible, run, update, flushFrames };
     }
+    const modernControls = { hide_account_menu: 'account-new', hide_floating_post_button: 'fab', hide_grok_actions: 'ask', hide_translate_button: 'translate-new', hide_probable_spam_prompt: 'spam-new', hide_reply_permissions: 'permissions' };
+    {
+        const page = await fixture({ ...disabled, center_primary_column: true, block_ads_and_recommendations: true, hide_sidebar_trends: true });
+        page.doc.body.innerHTML = '<div><main class="max-w-(--x-main-column-width)"></main><aside id="modern-side"><section><a href="/i/premium_sign_up">Premium</a></section><div data-testid="trends">Trends</div></aside></div>';
+        page.update();
+        const main = page.doc.querySelector('main');
+        assert(!page.visible('modern-side') && main.style.transform, 'Modern empty sidebar prevented centering');
+        page.doc.getElementById('modern-side').insertAdjacentHTML('beforeend', '<section id="modern-keep">Keep</section>');
+        await Promise.resolve(); page.flushFrames();
+        assert(page.visible('modern-keep') && !main.style.transform, 'Modern sidebar did not recover after content arrived');
+        page.frame.remove();
+    }
+    for (const key of [null, ...Object.keys(modernControls)]) {
+        const page = await fixture(key ? { ...disabled, [key]: true } : disabled, '/u/status/123', 420);
+        page.doc.body.insertAdjacentHTML('beforeend',
+            '<main class="max-w-(--x-main-column-width)"><header><button id="account-new" aria-label="账号菜单"></button></header><div role="article"><article role="none"><div class="@container/post">' +
+            '<button id="ask"><svg><path d="m9.27 15.28 7.98-5.92"/></svg></button><button id="more">More</button></div>' +
+            '<button id="translate-new" >翻译帖子</button><button id="literal">Show probable spam</button></article></div>' +
+            '<button id="spam-new">Show probable spam</button><div id="permissions" aria-live="polite">谁可以回复</div></main>' +
+            '<div class="bottom-[var(--x-bottom-bar-offset)]"><button class="row-start-1 size-12" id="fab"><svg></svg></button><nav class="row-start-2" id="bar-new">Home</nav></div>');
+        page.update();
+        for (const [option, id] of Object.entries(modernControls)) assert(page.visible(id) === (option !== key), 'Modern control mismatch: ' + id);
+        assert(page.visible('more') && page.visible('literal') && page.visible('bar-new'), 'Modern controls hid unrelated content');
+        page.frame.remove();
+    }
     for (const [key, target] of Object.entries(targets)) {
         const page = await fixture({ ...disabled, [key]: true }, key === 'hide_reply_permissions' ? '/u/status/123' : '/home');
         assert(!page.visible(target), `${key} did not hide ${target}`);
@@ -184,6 +209,11 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
         const page = await fixture({ ...disabled, enable_custom_layout: true, home_width_vw: 70, page_width_vw: 45 });
         const css = page.doc.getElementById('x-ad-blocker-style').textContent;
         assert(css.includes('70vw') && css.includes('45vw'), 'Custom widths lost');
+        page.doc.body.insertAdjacentHTML('beforeend', '<div class="group/app-frame"><div class="grid grid-cols-[var(--x-main-column-width)]"><main id="grid-main" class="max-w-(--x-main-column-width)"></main></div></div>');
+        const gridWidth = () => page.frame.contentWindow.getComputedStyle(page.doc.getElementById('grid-main')).getPropertyValue('--x-main-column-width').trim();
+        assert(gridWidth() === '70vw', 'Modern home width missing');
+        page.state.path = '/u/status/123'; page.update();
+        assert(gridWidth() === '45vw', 'Modern detail width missing');
         assert(!page.doc.querySelector('[data-testid="primaryColumn"]').style.transform, 'Width control enabled centering');
         page.frame.remove();
     }
@@ -255,6 +285,11 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
         const inlineDiagnostic = page.doc.querySelector('script[data-layout-config]');
         assert(inlineDiagnostic && inlineDiagnostic.textContent.includes('function startLayoutDiagnostics'), 'Downloaded diagnostic source was not inlined');
         assert(JSON.parse(inlineDiagnostic.getAttribute('data-layout-config')).site === 'x', 'Inline diagnostic configuration missing');
+        const navigation = JSON.parse(inlineDiagnostic.getAttribute('data-layout-config')).targets;
+        page.doc.body.insertAdjacentHTML('beforeend', '<main class="max-w-(--x-main-column-width)"></main><aside></aside><nav><a href="/notifications"></a><a href="/i/chat"></a></nav>');
+        for (const [name, selector] of Object.entries({ primaryColumn: 'main', sidebarColumn: 'main + aside', navNotifications: 'a[href="/notifications"]', navMessages: 'a[href="/i/chat"]' })) {
+            assert(page.doc.querySelector(selector).matches(navigation[name]), 'Missing diagnostic target: ' + name);
+        }
         page.frame.remove();
     }
     for (const enabled of [false, true]) {
@@ -445,7 +480,7 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
             const report = frame.contentWindow.__stashLayoutDiagnostics.collect();
             assert(report.options.enable_video_tools && report.options.enable_share_menu_download, 'Diagnostic report lost the video switches');
             assert(report.videoTools.bootstrapPresent && report.videoTools.runtimePresent && report.videoTools.startup.phase === 'ready', 'Diagnostic report cannot distinguish video startup from the layout runtime');
-            assert(report.videoTools.startup.version === '20261125.1' && report.videoTools.state.entries === 0, 'Diagnostic report lost video version or scan state');
+            assert(report.videoTools.startup.version === '20261212.1' && report.videoTools.state.entries === 0, 'Diagnostic report lost video version or scan state');
             assert(report.videoTools.state.toolbarEnabled && report.videoTools.state.shareEnabled, 'Diagnostic report lost actual runtime options');
             assert(doc.querySelector('[data-stash-layout-diagnostic-button]'), 'Actual inline script did not render its button');
             assert(!doc.querySelector('script[src]'), 'Response still depends on browser external loading');
@@ -461,7 +496,7 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
     await responseCheck('{}', 'application/json', false);
     output.textContent = `PASS: ${passed} assertions`;
 } catch (error) {
-    output.textContent = `FAIL: ${error.stack || error}`;
+    output.textContent = `FAIL: ${error.message} ${error.stack || ''}`;
 }
 </script>
 </html>

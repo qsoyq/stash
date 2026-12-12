@@ -45,6 +45,7 @@ module.exports = async function checkImages(browser, engine, width) {
             return route.fulfill({ contentType: index === 2 ? 'image/png' : 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: Buffer.from(bitmap[(index - 1) % 4], 'base64') });
         });
         await page.route('https://example.com/**', route => route.fulfill({ status: 404, body: '' }));
+        await page.route('https://api.x.com/graphql/**', route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: tweet('707', [photo('707', 1)]) }));
         await page.route('https://x.com/**', route => {
             const pathname = new URL(route.request().url()).pathname;
             if (pathname.startsWith('/i/web/status/')) {
@@ -165,7 +166,7 @@ module.exports = async function checkImages(browser, engine, width) {
         await close();
         await entry('707').click();
         await dialog.getByText('未取得完整图片数据，可重新读取。').waitFor();
-        await page.evaluate(async () => { await (await fetch('/i/api/graphql/query/TweetDetail')).json(); });
+        await page.evaluate(async url => { await (await fetch(url)).json(); }, width < 600 ? 'https://api.x.com/graphql/query/TweetDetail' : '/i/api/graphql/query/TweetDetail');
         await dialog.locator('.image-meta').getByText('1 · 320×240', { exact: true }).waitFor();
         await save().click();
         await prompt.getByText('图片已准备好。').waitFor();
