@@ -251,11 +251,13 @@ arguments:
 http:
     mitm:
         - x.com
+        - api.x.com
     force-http-engine:
         - x.com
+        - api.x.com
     body-rewrite:
-        - ^https?://x\.com/i/api/graphql/[^/]+/HomeTimeline.*$ response-jq if ${args.block_ads_and_recommendations|json} and (.data.home.home_timeline_urt.instructions|type)=="array" then .data.home.home_timeline_urt.instructions |= map(if (.entries|type)=="array" then .entries |= map(select(.content?.itemContent?.promotedMetadata==null and (.content?.clientEventInfo?.component as $c | ["for_you_pinned","community_to_join","suggest_who_to_subscribe","suggest_who_to_follow","premium-plus-upsell-prompt"] | index($c) | not))) else . end) else . end
-        - ^https?://x\.com/i/api/graphql/[^/]+/HomeTimeline.*$ response-jq if ${args.hide_new_tweets_alert|json} and (.data.home.home_timeline_urt.instructions|type)=="array" then .data.home.home_timeline_urt.instructions |= map(select(.alertType!="NewTweets")) else . end
+        - ^https?://(x\.com/i/api|api\.x\.com)/graphql/[^/]+/HomeTimeline.*$ response-jq if ${args.block_ads_and_recommendations|json} and (.data.home.home_timeline_urt.instructions|type)=="array" then .data.home.home_timeline_urt.instructions |= map(if (.entries|type)=="array" then .entries |= map(select(.content?.itemContent?.promotedMetadata==null and .content?.content?.promotedMetadata==null and ((.content?.clientEventInfo?.component // .content?.client_event_info?.component) as $c | ["for_you_promoted","for_you_pinned","community_to_join","suggest_who_to_subscribe","suggest_who_to_follow","premium-plus-upsell-prompt"] | index($c) | not))) else . end) else . end
+        - ^https?://(x\.com/i/api|api\.x\.com)/graphql/[^/]+/HomeTimeline.*$ response-jq if ${args.hide_new_tweets_alert|json} and (.data.home.home_timeline_urt.instructions|type)=="array" then .data.home.home_timeline_urt.instructions |= map(select((.alertType // .alert_type)!="NewTweets")) else . end
         - ^https?://x\.com/i/api/graphql/[^/]+/TweetDetail.*$ response-jq if ${args.block_ads_and_recommendations|json} then walk(if type=="object" and (.entries|type)=="array" then .entries |= map(select(.content?.items[0]?.item?.itemContent?.promotedMetadata==null)) else . end) else . end
         - ^https://x\.com/i/api/graphql/[^/]+/UserTweets(\?|$) response-jq if ${args.block_ads_and_recommendations|json} then walk(if type=="object" and (.entries|type)=="array" then .entries |= map(select(.content?.clientEventInfo?.component!="suggest_who_to_follow")) else . end) else . end
         - ^https://x\.com/i/api/graphql/[^/]+/UserTweetsAndReplies(\?|$) response-jq if ${args.block_ads_and_recommendations|json} then walk(if type=="object" and (.entries|type)=="array" then .entries |= map(select(.content?.clientEventInfo?.component!="suggest_who_to_follow")) else . end) else . end

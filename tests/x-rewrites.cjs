@@ -53,15 +53,18 @@ const detail = { data: { nested: { entries: [
 const profile = { data: { nested: { entries: [entry('normal', 'tweet'), entry('follow', 'suggest_who_to_follow')] } } };
 let passed = 0;
 function rewrite(operation, body, values = defaults) {
+    return rewriteUrl(`https://x.com/i/api/graphql/query/${operation}?variables=example`, body, values);
+}
+function rewriteUrl(url, body, values = defaults) {
     let result = body;
     let matched = 0;
     for (const raw of override.http['body-rewrite']) {
         const [pattern, expression] = expand(raw, values).split(' response-jq ');
-        if (!new RegExp(pattern).test(`https://x.com/i/api/graphql/query/${operation}?variables=example`)) continue;
+        if (!new RegExp(pattern).test(url)) continue;
         matched++;
         result = JSON.parse(execFileSync('jq', ['-c', expression], { input: JSON.stringify(result), encoding: 'utf8' }));
     }
-    assert(matched > 0, `No rule matched ${operation}`);
+    assert(matched > 0, `No rule matched ${url}`);
     return result;
 }
 for (const [operation, input] of [['HomeTimeline', home], ['HomeTimelineLatest', home], ['TweetDetail', detail], ['UserTweets', profile], ['UserTweetsAndReplies', profile]]) {
@@ -70,6 +73,30 @@ for (const [operation, input] of [['HomeTimeline', home], ['HomeTimelineLatest',
     assert.deepEqual(rewrite(operation, { data: {} }), { data: {} });
     passed += 2;
 }
+const modernUrl = 'https://api.x.com/graphql/query-id/HomeTimeline';
+const cursor = { entry_id: 'cursor', content: { __typename: 'TimelineTimelineCursor' } };
+const organic = { entry_id: 'post', content: { client_event_info: { component: 'for_you_phoenix_retrieval' }, content: { tweet_results: {} } } };
+const modernEntries = [cursor, organic,
+    { entry_id: 'ad', content: { client_event_info: { component: 'for_you_promoted' }, content: { promotedMetadata: {} } } },
+    { entry_id: 'metadata-only', content: { content: { promotedMetadata: {} } } },
+    { entry_id: 'component-only', content: { client_event_info: { component: 'for_you_promoted' } } },
+    { entry_id: 'follow', content: { client_event_info: { component: 'suggest_who_to_follow' } } },
+    entry('legacy-ad', 'tweet', true),
+];
+const modernAlert = { alert_type: 'NewTweets' };
+const timeline = (...instructions) => ({ data: { home: { home_timeline_urt: { instructions } } } });
+const modernHome = timeline(modernAlert, { entries: modernEntries });
+const filtered = { entries: [cursor, organic] };
+assert.deepEqual(rewriteUrl(modernUrl, modernHome), timeline(filtered));
+assert.deepEqual(rewriteUrl(modernUrl + '?variables=example', modernHome, { ...defaults, hide_new_tweets_alert: false }), timeline(modernAlert, filtered));
+assert.deepEqual(rewriteUrl(modernUrl, modernHome, { ...defaults, block_ads_and_recommendations: false }), timeline({ entries: modernEntries }));
+assert.deepEqual(rewriteUrl(modernUrl, modernHome, { ...defaults, hide_new_tweets_alert: false, block_ads_and_recommendations: false }), modernHome);
+assert.deepEqual(rewrite('HomeTimeline', modernHome), timeline(filtered));
+assert.deepEqual(rewriteUrl(modernUrl, home), rewrite('HomeTimeline', home));
+for (const field of ['mitm', 'force-http-engine']) {
+    for (const host of ['x.com', 'api.x.com']) assert(override.http[field].includes(host));
+}
+passed += 10;
 const homeResult = rewrite('HomeTimeline', home).data.home.home_timeline_urt.instructions;
 assert.equal(homeResult.length, 1);
 assert.deepEqual(homeResult[0].entries.map(item => item.entryId), ['normal']);
