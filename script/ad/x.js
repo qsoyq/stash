@@ -126,12 +126,22 @@ function removeAdsCode(options, { primaryColumn, sidebarColumn, mobileControls, 
     ].filter(([key]) => options[key])
     const style = document.createElement('style')
     style.id = 'x-ad-blocker-style'
+    // X positions its overlay in fifths even when only two links remain.
+    // Paint the selected link itself so its background shares the hit area.
+    const compactBar = `${mobileBottomBar}:has(> div.${hiddenClass})`
     style.textContent = `
         .${hiddenClass}, .${sidebarClass} { display: none !important; }
         ${simpleRules.map(([, selector]) => `${selector} { display: none !important; }`).join('\n')}
         ${options.hide_top_nav ? `
         html.x-ad-hide-top-nav :is(${topNav}) { display: none !important; }
+        html.x-ad-hide-home-tabs main header.x-page-header-surface:has([role='tablist']):not(:has(input, [role='search'])) { display: none !important; }
         @media (min-width: 1000px) { ${legacyTopNav} { display: none !important; } }
+        ` : ''}
+        ${options.hide_bottom_grok || options.hide_nav_notifications || options.hide_nav_messages ? `
+        ${compactBar} > span[aria-hidden='true'].absolute.inset-1 { display: none !important; }
+        ${compactBar} > div > a[aria-current='page'] {
+            background-color: var(--x-fg-alpha-10, color-mix(in srgb, currentColor 10%, transparent)) !important;
+        }
         ` : ''}
         ${autoHideBottomBar ? `
         .x-ad-bottom-bar-autohide { transition: transform 0.2s ease, opacity 0.2s ease !important; }
@@ -190,6 +200,7 @@ function removeAdsCode(options, { primaryColumn, sidebarColumn, mobileControls, 
     let path = new URL(window.location.href).pathname
     const previousHomeClass = document.documentElement.classList.contains('x-ad-home-layout')
     const previousTopNavClass = document.documentElement.classList.contains('x-ad-hide-top-nav')
+    const previousHomeTabsClass = document.documentElement.classList.contains('x-ad-hide-home-tabs')
     let scrollState = { lastY: currentScrollY(), distance: 0, direction: 0, collapsed: false }
     const listeners = []
     const historyHooks = []
@@ -553,6 +564,7 @@ function removeAdsCode(options, { primaryColumn, sidebarColumn, mobileControls, 
             const nextPath = new URL(window.location.href).pathname
             if (nextPath !== path) {
                 path = nextPath
+                syncTopNavPolicy()
                 fullUpdate = layoutDirty = barsDirty = true
                 scrollState = { lastY: currentScrollY(), distance: 0, direction: 0, collapsed: false }
             }
@@ -588,7 +600,10 @@ function removeAdsCode(options, { primaryColumn, sidebarColumn, mobileControls, 
     }
 
     function syncTopNavPolicy() {
-        if (options.hide_top_nav) setClass(document.documentElement, 'x-ad-hide-top-nav', !new URL(window.location.href).pathname.startsWith('/explore'))
+        if (!options.hide_top_nav) return
+        const route = new URL(window.location.href).pathname
+        setClass(document.documentElement, 'x-ad-hide-top-nav', !route.startsWith('/explore'))
+        setClass(document.documentElement, 'x-ad-hide-home-tabs', route === '/' || route === '/home' || route === '/home/')
     }
 
     function refresh() {
@@ -634,7 +649,10 @@ function removeAdsCode(options, { primaryColumn, sidebarColumn, mobileControls, 
         bottomBarTargets.forEach(element => element.classList.remove('x-ad-bottom-bar-autohide', 'x-ad-bottom-bar-collapsed'))
         restoreCenter()
         setClass(document.documentElement, 'x-ad-home-layout', previousHomeClass)
-        if (options.hide_top_nav) setClass(document.documentElement, 'x-ad-hide-top-nav', previousTopNavClass)
+        if (options.hide_top_nav) {
+            setClass(document.documentElement, 'x-ad-hide-top-nav', previousTopNavClass)
+            setClass(document.documentElement, 'x-ad-hide-home-tabs', previousHomeTabsClass)
+        }
         style.remove()
         managed.clear()
         sidebarTargets.clear()
@@ -2198,7 +2216,7 @@ function startVideoTools(options) {
     if (document.readyState !== 'loading') readInitial()
 }
 
-const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-mobile-layout-test/script/browser/layout-diagnostics.js'
+const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-mobile-layout-test/script/browser/layout-diagnostics.js?v=20261213.1'
 
 async function loadLayoutDiagnosticsSource() {
     try {
@@ -2235,7 +2253,7 @@ function removeAds(document, options, diagnosticSource = null) {
     if (options.enable_video_tools || options.enable_share_menu_download || options.enable_image_tools) {
         const video = document.createElement('script')
         video.setAttribute('data-stash-x-video', 'bootstrap')
-        video.textContent = `window.__stashXVideoStatus={version:"20261212.1",phase:"starting"};try{(${startVideoTools.toString()})(${JSON.stringify({ enable_video_tools: options.enable_video_tools, close_video_panel_on_safari_open: options.close_video_panel_on_safari_open, enable_share_menu_download: options.enable_share_menu_download, video_save_method: options.video_save_method, enable_image_tools: options.enable_image_tools, image_save_method: options.image_save_method })});window.__stashXVideoStatus.phase="ready"}catch(e){window.__stashXVideoStatus.phase="error";window.__stashXVideoStatus.errorName=e.name;}`
+        video.textContent = `window.__stashXVideoStatus={version:"20261213.1",phase:"starting"};try{(${startVideoTools.toString()})(${JSON.stringify({ enable_video_tools: options.enable_video_tools, close_video_panel_on_safari_open: options.close_video_panel_on_safari_open, enable_share_menu_download: options.enable_share_menu_download, video_save_method: options.video_save_method, enable_image_tools: options.enable_image_tools, image_save_method: options.image_save_method })});window.__stashXVideoStatus.phase="ready"}catch(e){window.__stashXVideoStatus.phase="error";window.__stashXVideoStatus.errorName=e.name;}`
         const head = document.head || document.documentElement
         const firstScript = head.querySelector('script')
         if (firstScript) firstScript.before(video)
@@ -2252,15 +2270,19 @@ function removeAds(document, options, diagnosticSource = null) {
             publicRoutes: ['/home', '/explore'],
             targets: {
                 topNav: navigation.topNav,
+                timelineTabs: "main header.x-page-header-surface [role='tablist']",
                 banner: "header[role='banner']",
                 primaryColumn: navigation.primaryColumn,
                 sidebarColumn: navigation.sidebarColumn,
                 bottomBar: navigation.bottomBar,
+                bottomCurrent: navigation.mobileBottomBar + " a[aria-current='page']",
+                bottomHighlight: navigation.mobileBottomBar + " > span[aria-hidden='true'].absolute.inset-1 > span",
                 bottomGrok: "nav a[href='/i/grok']:not(header a), [data-testid='BottomBar'] a[href='/i/grok']",
                 navNotifications: "a[data-testid='AppTabBar_Notifications_Link'], :is(nav, [data-testid='BottomBar']) a[href='/notifications']",
                 navMessages: "a[data-testid='AppTabBar_DirectMessage_Link'], :is(nav, [data-testid='BottomBar']) a[href='/messages'], :is(nav, [data-testid='BottomBar']) a[href^='/i/chat']",
             },
             settings: {
+                block_ads_and_recommendations: options.block_ads_and_recommendations,
                 hide_top_nav: options.hide_top_nav,
                 hide_bottom_grok: options.hide_bottom_grok,
                 hide_floating_post_button: options.hide_floating_post_button,

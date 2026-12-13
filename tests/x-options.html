@@ -326,6 +326,32 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
         assert(all.timers.length === 0 && all.doc.getElementById('x-ad-blocker-style'), 'Bottom navigation switches did not install event-driven updates');
         all.frame.remove();
     }
+    // The mobile bar's native indicator is a sibling of all five slots. Hiding
+    // slots alone leaves it stuck at 20%, even when only two links are shown.
+    for (let mask = 0; mask < 8; mask++) {
+        const page = await fixture({ ...disabled, hide_bottom_grok: !!(mask & 1), hide_nav_notifications: !!(mask & 2), hide_nav_messages: !!(mask & 4) }, '/home', 420);
+        const routes = ['/home', '/explore', '/i/grok', '/notifications', '/i/chat'];
+        const slots = routes.map(path => '<div class="relative flex min-w-0 flex-1" style="flex:1;min-width:0"><a href="' + path + '" style="display:block;height:54px;border-radius:99px">Link</a></div>');
+        page.doc.body.insertAdjacentHTML('beforeend', '<div class="sticky bottom-[var(--x-bottom-bar-offset)]">' +
+            '<nav data-bottom-bar class="row-start-2" style="position:relative;display:flex;width:378px;--x-fg-alpha-10:rgb(30, 40, 50)">' +
+            '<span class="pointer-events-none absolute inset-1" aria-hidden="true" style="position:absolute;inset:0"><span id="pill" class="bg-fg-alpha-10" style="display:block;width:20%;height:100%"></span></span>' + slots.join('') + '</nav></div>');
+        page.update();
+        const bar = page.doc.querySelector('nav[data-bottom-bar]');
+        const links = Array.from(bar.querySelectorAll('a'));
+        const visibleLinks = links.filter(link => link.offsetWidth);
+        const expected = routes.filter((_, index) => index < 2 || !(mask & (1 << (index - 2))));
+        assert(visibleLinks.map(link => link.getAttribute('href')).join() === expected.join(), 'Incorrect bottom slots for mask ' + mask);
+        assert(page.visible('pill') === !mask, 'Fixed-width highlight survived a hidden slot or disappeared from a full bar');
+        for (const active of visibleLinks) {
+            links.forEach(link => link.removeAttribute('aria-current'));
+            active.setAttribute('aria-current', 'page');
+            const painted = links.filter(link => page.frame.contentWindow.getComputedStyle(link).backgroundColor === 'rgb(30, 40, 50)');
+            assert(mask ? painted.length === 1 && painted[0] === active : painted.length === 0, 'Selection did not follow aria-current');
+            const rect = active.getBoundingClientRect();
+            assert(Math.abs(rect.width - bar.clientWidth / expected.length) < 0.1 && rect.height === 54, 'Selection lost its tap area');
+        }
+        page.frame.remove();
+    }
     for (const enabled of [false, true]) {
         const page = await fixture({ ...disabled, hide_top_nav: true, hide_show_posts_prompt: enabled, hide_bottom_grok: enabled, hide_nav_notifications: enabled, hide_nav_messages: enabled }, '/home', 420);
         page.doc.body.insertAdjacentHTML('beforeend',
@@ -336,7 +362,7 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
             '<div id="layout-grok-slot" style="flex:1;min-width:0"><a href="/i/grok">Grok</a></div><div style="flex:1;min-width:0"><a href="/notifications">Notifications</a></div>' +
             '<div style="flex:1;min-width:0"><a href="/i/chat">Chat</a></div></nav></div>');
         page.update();
-        assert(page.visible('layout-prompt') === !enabled && page.visible('layout-tabs') && page.visible('layout-post-button'), 'New Home prompt ignored its switch or hid unrelated controls');
+        assert(page.visible('layout-prompt') === !enabled && !page.visible('layout-tabs') && page.visible('layout-post-button'), 'Home prompt and top navigation switches interfered');
         assert(page.visible('layout-grok-slot') === !enabled, 'Hidden Grok left a mobile navigation slot');
         const width = id => page.doc.getElementById(id).getBoundingClientRect().width;
         assert(width('layout-home') === (enabled ? 195 : 78) && width('layout-home') === width('layout-search'), 'Remaining nav entries did not evenly fill the bar');
@@ -361,7 +387,7 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
         const bottom = doc.getElementById('x-bottom-nav');
         const scrollTo = y => { page.state.scrollY = y; (page.state.listeners.scroll || []).forEach(fn => fn()); page.flushFrames(); };
         const collapsed = () => doc.getElementById('x-bottom-nav').classList.contains('x-ad-bottom-bar-collapsed');
-        assert(page.visible('x-logo-row') === !autoHide && page.visible('x-timeline-tabs'), 'New top row did not respect its switch or hid the timeline tabs');
+        assert(page.visible('x-logo-row') === !autoHide && page.visible('x-timeline-tabs') === !autoHide, 'Top navigation did not toggle both Home rows');
         assert(page.visible('x-bottom-nav') === !hideBar && !collapsed(), 'New bottom bar initial state is incorrect');
         scrollTo(300);
         assert(collapsed() === (autoHide && !hideBar), 'New bottom bar did not respect its scroll switch');
@@ -380,7 +406,7 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
         page.state.path = '/explore';
         doc.getElementById('x-logo-row').innerHTML = '<input type="search" id="x-search" />';
         page.update();
-        assert(page.visible('x-search'), 'New Explore search row was hidden');
+        assert(page.visible('x-search') && page.visible('x-timeline-tabs'), 'Explore search or tabs were hidden');
         page.frame.remove();
     }
     for (const [autoHide, hideBar] of [[false, false], [true, false], [true, true]]) {
@@ -479,8 +505,10 @@ ${diagnosticFunction}; return { removeAdsCode, removeAds, startLayoutDiagnostics
             assert(frame.contentWindow.__stashLayoutDiagnostics?.collect().site === 'x', 'Actual inline script did not initialize with X configuration');
             const report = frame.contentWindow.__stashLayoutDiagnostics.collect();
             assert(report.options.enable_video_tools && report.options.enable_share_menu_download, 'Diagnostic report lost the video switches');
+            assert(report.options.block_ads_and_recommendations === false, 'Diagnostic report lost the disabled ad filter');
+            assert(['timelineTabs', 'bottomCurrent', 'bottomHighlight'].every(name => Object.hasOwn(report.targets, name)), 'Diagnostic report lost navigation targets');
             assert(report.videoTools.bootstrapPresent && report.videoTools.runtimePresent && report.videoTools.startup.phase === 'ready', 'Diagnostic report cannot distinguish video startup from the layout runtime');
-            assert(report.videoTools.startup.version === '20261212.1' && report.videoTools.state.entries === 0, 'Diagnostic report lost video version or scan state');
+            assert(report.videoTools.startup.version === '20261213.1' && report.videoTools.state.entries === 0, 'Diagnostic report lost video version or scan state');
             assert(report.videoTools.state.toolbarEnabled && report.videoTools.state.shareEnabled, 'Diagnostic report lost actual runtime options');
             assert(doc.querySelector('[data-stash-layout-diagnostic-button]'), 'Actual inline script did not render its button');
             assert(!doc.querySelector('script[src]'), 'Response still depends on browser external loading');

@@ -87,6 +87,21 @@ const modernAlert = { alert_type: 'NewTweets' };
 const timeline = (...instructions) => ({ data: { home: { home_timeline_urt: { instructions } } } });
 const modernHome = timeline(modernAlert, { entries: modernEntries });
 const filtered = { entries: [cursor, organic] };
+// The new Following operation puts Latest before Timeline. Its field is
+// aliased to the same home.home_timeline_urt as the For You response.
+const following = timeline(modernAlert, { entries: [
+    ...modernEntries, { entry_id: 'promoted-tweet-101', content: {} }, { entryId: 'promoted-tweet-102', content: {} },
+] });
+for (const operation of ['HomeLatestTimeline', 'HomeLatestTimelineQuery']) {
+    for (const base of ['https://api.x.com/graphql/', 'https://x.com/i/api/graphql/']) {
+        const url = base + 'query-id/' + operation;
+        assert.deepEqual(rewriteUrl(url, following), timeline(filtered));
+        assert.deepEqual(rewriteUrl(url + '?variables=example', following, { ...defaults, hide_new_tweets_alert: false }), timeline(modernAlert, filtered));
+        assert.deepEqual(rewriteUrl(url, following, { ...defaults, block_ads_and_recommendations: false }), timeline(following.data.home.home_timeline_urt.instructions[1]));
+        assert.deepEqual(rewriteUrl(url, following, { ...defaults, block_ads_and_recommendations: false, hide_new_tweets_alert: false }), following);
+        passed += 4;
+    }
+}
 assert.deepEqual(rewriteUrl(modernUrl, modernHome), timeline(filtered));
 assert.deepEqual(rewriteUrl(modernUrl + '?variables=example', modernHome, { ...defaults, hide_new_tweets_alert: false }), timeline(modernAlert, filtered));
 assert.deepEqual(rewriteUrl(modernUrl, modernHome, { ...defaults, block_ads_and_recommendations: false }), timeline({ entries: modernEntries }));
@@ -117,6 +132,20 @@ const thread = (...items) => ({ entry_id: 'thread', content: { __typename: 'Time
 const page = entries => ({ data: { timeline: { instructions: [{ entries }] } } });
 const mixedPage = page([...modernEntries, thread(adReply, reply, legacyAdReply), thread(adReply), thread()]);
 const cleanPage = page([cursor, organic, thread(reply), thread()]);
+// Explore loads a segmented feed first, then requests individual timelines.
+// Preserve search results, navigation metadata and quoted posts in both forms.
+const explore = entries => ({ data: { explore_page: { initial_timeline: { timeline: { instructions: [{ entries }] } }, timelines: [{ id: 'news' }] } } });
+const search = entries => ({ data: { search_by_raw_query: { search_timeline: { timeline: { instructions: [{ entries }] } } } } });
+for (const [operation, response] of [['explorePageQuery', explore], ['genericTimelineQuery', page], ['exploreSidebarQuery', page], ['SearchByRawQuery', search], ['SearchTimeline', search]]) {
+    const url = 'https://api.x.com/graphql/query-id/' + operation;
+    const withAds = response([...modernEntries, { entry_id: 'promoted-tweet-1', content: {} },
+        thread({ entry_id: 'promoted-tweet-2', item: {} }, adReply, reply), thread(legacyAdReply)]);
+    const clean = response([cursor, organic, thread(reply)]);
+    assert.deepEqual(rewriteUrl(url, withAds), clean);
+    assert.deepEqual(rewriteUrl(url + '?variables=example', clean), clean);
+    assert.deepEqual(rewriteUrl(url, withAds, { ...defaults, block_ads_and_recommendations: false }), withAds);
+    passed += 3;
+}
 for (const operation of ['TweetDetail', 'UserTweets', 'UserTweetsAndReplies']) {
     for (const base of ['https://api.x.com/graphql/', 'https://x.com/i/api/graphql/']) {
         const url = base + 'query-id/' + operation;

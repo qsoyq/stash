@@ -277,6 +277,30 @@ if (!new URL(location.href).searchParams.has('fixture')) {
                 '<div data-testid="primaryColumn" style="height:2500px">Timeline</div>';
         };
         const topVisible = () => visible(doc.getElementById('foreground-top'));
+        // Hold animation frames across SPA navigation. Include the 56px wrapper
+        // and the sibling add button to catch gaps left by hiding only the tabs.
+        for (const enabled of [true, false]) {
+            win.history.replaceState({}, '', '/home');
+            doc.body.innerHTML = '<main><header class="x-page-header-surface" data-page-header>' +
+                '<div class="grid h-[53px] sm:hidden" style="height:53px">X</div>' +
+                '<div data-orientation="horizontal"><div style="height:56px"><div role="tablist"><button data-pinned-timeline="for-you">For you</button></div><button id="add-list">+</button></div></div>' +
+                '</header><section>Feed</section></main>';
+            api.removeAdsCode({ ...disabled, hide_top_nav: enabled, hide_chat_drawer: true });
+            const height = () => doc.querySelector('main header').offsetHeight;
+            const feed = doc.querySelector('main section');
+            assert(height() === (enabled ? 0 : 109) && visible(doc.getElementById('add-list')) === !enabled, 'Home header left its add button or a spacer behind');
+            assert(feed.offsetTop === doc.querySelector('main').offsetTop + height(), 'Home content does not start directly below its header');
+            win.history.pushState({}, '', '/explore');
+            assert(height() === 109, 'Explore inherited the hidden Home tabs');
+            win.history.replaceState({}, '', '/user');
+            assert(visible(doc.querySelector('[role="tablist"]')), 'Profile tabs were hidden');
+            win.history.replaceState({}, '', '/home?tab=following');
+            doc.querySelector('header').replaceWith(doc.querySelector('header').cloneNode(true));
+            assert(height() === (enabled ? 0 : 109), 'Re-mounted Home tabs require a scroll or frame to hide');
+            win.__stashXBlocker.destroy();
+            assert(height() === 109 && !doc.documentElement.classList.contains('x-ad-hide-home-tabs'), 'Home tab styles survived destroy');
+            heldFrames.clear();
+        }
         for (const enabled of [true, false]) {
             hidden = false;
             win.history.replaceState({}, '', '/home');
