@@ -3,11 +3,11 @@
 <meta charset="utf-8">
 <title>X bottom navigation scroll regression</title>
 <pre id="result">Running...</pre>
+<script src="/tests/x-helpers.js"></script>
 <script type="module">
 const output = document.querySelector('#result');
 try {
     const source = await (await fetch('../script/ad/x.js')).text();
-    const functions = source.slice(source.indexOf('function getXOptions()'), source.indexOf('\nconst LAYOUT_DIAGNOSTICS_URL'));
     let passed = 0;
     const assert = (condition, message) => {
         if (!condition) throw new Error(message);
@@ -29,8 +29,8 @@ try {
     await loaded;
     const win = frame.contentWindow;
     const doc = frame.contentDocument;
-    const api = new win.Function(`${functions}; return { getXOptions, removeAdsCode };`)();
-    const options = Object.fromEntries(Object.entries(api.getXOptions()).map(([key, value]) => [key, typeof value === 'boolean' ? false : value]));
+    const api = xFunctions(source, win);
+    const options = disabledXOptions(api.getXOptions());
     api.removeAdsCode({ ...options, hide_bottom_bar_on_scroll: true });
     const bar = doc.querySelector('[data-testid="BottomBar"]');
     function visible() {

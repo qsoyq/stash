@@ -1,10 +1,10 @@
+const { renderX } = require('./x-helpers.js');
 const assert = require('node:assert/strict');
 const { readFile, mkdir } = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 
 module.exports = async function checkImages(browser, engine, width) {
-    const source = await readFile(path.join(__dirname, '../script/ad/x.js'), 'utf8');
     const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
     page.setDefaultTimeout(10000);
     const errors = [];
@@ -71,17 +71,9 @@ module.exports = async function checkImages(browser, engine, width) {
             document.addEventListener('click', () => { window.delegatedClicks = (window.delegatedClicks || 0) + 1; });
         });
         const boot = async (enabled, method = 'system_share', videos = false) => {
-            rewritten = await page.evaluate(async ({ source, html, enabled, method, videos }) => {
-                const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-                const parser = source.slice(source.indexOf('function getXOptions()'), source.indexOf('function removeAdsCode('));
-                const defaults = new Function(`${parser};return getXOptions();`)();
-                const settings = Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, typeof value === 'boolean' ? false : value]));
-                settings.enable_image_tools = enabled;settings.image_save_method = method;
-                settings.enable_video_tools = videos;
-                let result;
-                await new AsyncFunction('$request', '$response', '$script', '$argument', '$done', source)({ url: 'https://x.com/u/status/101' }, { headers: { 'content-type': 'text/html' }, body: html }, { type: 'response' }, JSON.stringify(settings), value => { result = value; });
-                return result.body || html;
-            }, { source, html: layoutHTML, enabled, method, videos });
+            rewritten = (await renderX(page, layoutHTML, {
+                enable_image_tools: enabled, image_save_method: method, enable_video_tools: videos,
+            })).body || layoutHTML;
             await page.goto('https://x.com/u/status/101');
         };
         const entry = id => page.locator(`#post-${id}`).getByRole('button', { name: /^图片文件/ });

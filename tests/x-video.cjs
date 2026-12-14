@@ -1,10 +1,10 @@
+const { renderX } = require('./x-helpers.js');
 const assert = require('node:assert/strict');
 const { readFile, mkdir } = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 
 module.exports = async function checkVideoTools(browser, engine, width) {
-    const source = await readFile(path.join(__dirname, '../script/ad/x.js'), 'utf8');
     const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
     page.setDefaultTimeout(10000);
     const errors = [];
@@ -34,20 +34,9 @@ module.exports = async function checkVideoTools(browser, engine, width) {
         <script>window.fetchBody=fetch('/i/api/graphql/early/TweetDetail').then(r=>r.json());var earlyXHR=new XMLHttpRequest();earlyXHR.open('GET','/i/api/graphql/xhr/TweetDetail');earlyXHR.send();</script>
         </head><body><main data-testid="primaryColumn">${article('101', quote)}${newArticle}${article('404')}${article('505')}${article('606')}${article('707')}${article('808').replace('<div data-testid="videoPlayer"><video controls playsinline></video></div>', '<div style="overflow:hidden;aspect-ratio:1"><div data-testid="previewInterstitial"><button data-testid="playButton">Play</button><img alt="" /></div></div>')}</main></body></html>`;
     try {
-        const render = async (body, enabled, safariAutoClose) => page.evaluate(async ({ source, body, enabled, safariAutoClose }) => {
-            const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-            const optionsCode = source.slice(source.indexOf('function getXOptions()'), source.indexOf('function removeAdsCode('));
-            const defaults = new Function(`${optionsCode};return getXOptions();`)();
-            const settings = Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, typeof value === 'boolean' ? false : value]));
-            settings.enable_video_tools = enabled;
-            settings.enable_escape_back = enabled;
-            settings.close_video_panel_on_safari_open = safariAutoClose;
-            let result;
-            await new AsyncFunction('$request', '$response', '$script', '$argument', '$done', source)(
-                { url: 'https://x.com/u/status/101' }, { headers: { 'content-type': 'text/html' }, body },
-                { type: 'response' }, JSON.stringify(settings), value => { result = value; });
-            return result;
-        }, { source, body, enabled, safariAutoClose });
+        const render = (body, enabled, safariAutoClose) => renderX(page, body, {
+            enable_video_tools: enabled, enable_escape_back: enabled, close_video_panel_on_safari_open: safariAutoClose,
+        });
         const off = await render(html, false);
         assert.deepEqual(off, {}, 'All features disabled must pass the response through');
         const rewritten = (await render(html, true)).body;

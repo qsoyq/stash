@@ -13,7 +13,7 @@ try {
     for (const site of ['x', 'another_site']) {
         const frame = document.createElement('iframe');
         const config = {
-            site, hiddenClass: 'fixture-hidden', targets: { content: '#content', missing: '#absent', invalid: '[' },
+            site, scriptVersion: 'private-version', hiddenClass: 'fixture-hidden', targets: { content: '#content', missing: '#absent', invalid: '[' },
             settings: { hide_top_nav: false, width: 65, secret: 'private-value' },
         };
         const attribute = JSON.stringify(config).replace(/&/g, '&amp;').replace(/'/g, '&#39;');
@@ -27,7 +27,7 @@ try {
         assert(report.site === site && report.targets.content.element.tag === 'div', 'Configuration not read from currentScript');
         assert(report.targets.missing === null && report.targets.invalid === null, 'Missing/invalid selectors not handled');
         const text = JSON.stringify(report);
-        assert(!/private-body|private-input|private-value/.test(text), 'Report leaked page content or invalid settings');
+        assert(!/private-body|private-input|private-value|private-version/.test(text), 'Report leaked page content or invalid settings');
         let copied;
         Object.defineProperty(win.navigator, 'clipboard', { configurable: true, value: { writeText: async text => { copied = text; } } });
         win.document.querySelector('[data-stash-layout-diagnostic-button]').click();

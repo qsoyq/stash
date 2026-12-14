@@ -32,13 +32,13 @@
 <div data-testid="sidebarColumn" id="sidebar">Sidebar</div>
 <div id="spacer"></div>
 <pre id="result">Running...</pre>
+<script src="/tests/x-helpers.js"></script>
 <script type="module">
 try {
     const source = await (await fetch('/script/ad/x.js')).text();
-    const functions = source.slice(source.indexOf('function getXOptions()'), source.indexOf('\nconst LAYOUT_DIAGNOSTICS_URL'));
-    const api = new Function(`${functions}; return { getXOptions, removeAdsCode };`)();
+    const api = xFunctions(source);
     const defaults = api.getXOptions();
-    const disabled = Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, typeof value === 'boolean' ? false : value]));
+    const disabled = disabledXOptions(defaults);
     const nativeBack = history.back;
     const nativePush = history.pushState;
     const nativeReplace = history.replaceState;

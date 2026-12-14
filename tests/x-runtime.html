@@ -3,12 +3,12 @@
 <meta charset="utf-8">
 <title>X runtime correctness and scheduling checks</title>
 <pre id="result">Running...</pre>
+<script src="/tests/x-helpers.js"></script>
 <script type="module">
 if (!new URL(location.href).searchParams.has('fixture')) {
     const output = document.querySelector('#result');
     try {
         const source = await (await fetch('../script/ad/x.js')).text();
-        const functions = source.slice(source.indexOf('function getXOptions()'), source.indexOf('\nconst LAYOUT_DIAGNOSTICS_URL'));
         let passed = 0;
         function assert(condition, message) { if (!condition) throw new Error(message); passed++; }
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -22,11 +22,11 @@ if (!new URL(location.href).searchParams.has('fixture')) {
         doc.body.innerHTML = `<header role="banner"><nav><a id="premium" href="/i/premium_sign_up">Premium</a></nav></header>
             <div data-testid="primaryColumn"><div data-testid="cellInnerDiv" id="row"><button>Show 56 posts</button></div></div>
             <div data-testid="sidebarColumn"><aside id="card"><a href="/i/premium_sign_up">Subscribe</a><div data-testid="UserCell">Suggested</div></aside></div>`;
-        const api = new win.Function(`${functions}; return { getXOptions, removeAdsCode };`)();
+        const api = xFunctions(source, win);
         const defaults = api.getXOptions();
         const originalPushState = win.history.pushState;
         const originalReplaceState = win.history.replaceState;
-        const disabled = Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, typeof value === 'boolean' ? false : value]));
+        const disabled = disabledXOptions(defaults);
         let queries = 0, globalSpanScans = 0, frames = 0, rects = 0, intervals = 0;
         const originalQuery = doc.querySelectorAll.bind(doc);
         doc.querySelectorAll = selector => { queries++; if (selector === 'span') globalSpanScans++; return originalQuery(selector); };
@@ -364,9 +364,8 @@ if (!new URL(location.href).searchParams.has('fixture')) {
 
         // Verify complete response navigation, doctype and async $done paths.
         for (const [doctype, expectedMode] of [['<!doctype html>', 'CSS1Compat'], ['', 'BackCompat'], ['<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">', 'CSS1Compat']]) {
-            const result = await new Promise(resolve => new Function('$argument', '$script', '$request', '$response', '$done', source)(
-                JSON.stringify({ ...disabled, hide_chat_drawer: true }), { type: 'response' }, { url: 'https://x.com/home' },
-                { headers: { 'content-type': 'text/html' }, body: `${doctype}<html><head></head><body>Original</body></html>` }, resolve));
+            const { result } = await runXResponse({ source, argument: JSON.stringify({ ...disabled, hide_chat_drawer: true }),
+                body: `${doctype}<html><head></head><body>Original</body></html>` });
             const navigation = document.createElement('iframe');
             const ready = new Promise(resolve => navigation.onload = resolve);
             navigation.src = URL.createObjectURL(new Blob([result.body], { type: 'text/html' }));
