@@ -288,11 +288,11 @@ try {
         page.frame.remove();
     }
     for (const enabled of [false, true]) {
-        const page = await fixture({ ...disabled, hide_bottom_grok: enabled, center_primary_column: true }, '/home', 420);
+        const page = await fixture({ ...disabled, hide_nav_grok: enabled, center_primary_column: true }, '/home', 420);
         page.doc.body.insertAdjacentHTML('beforeend', '<nav data-testid="BottomBar"><a id="bottom-home" href="/home">Home</a><a id="bottom-grok" href="/i/grok">Grok</a><a id="bottom-search" href="/explore">Search</a></nav><article><a id="tweet-grok-link" href="/i/grok">Link</a></article>');
         page.update();
         assert(page.visible('bottom-grok') === !enabled, 'Bottom Grok control ignored');
-        assert(page.visible('nav-grok') && page.visible('grok') && page.visible('bottom-home') && page.visible('bottom-search') && page.visible('tweet-grok-link'), 'Bottom Grok control affected other components');
+        assert(page.visible('nav-grok') === !enabled && page.visible('grok') && page.visible('bottom-home') && page.visible('bottom-search') && page.visible('tweet-grok-link'), 'Bottom Grok control affected other components');
         page.frame.remove();
     }
     {
@@ -324,7 +324,7 @@ try {
     // The mobile bar's native indicator is a sibling of all five slots. Hiding
     // slots alone leaves it stuck at 20%, even when only two links are shown.
     for (let mask = 0; mask < 8; mask++) {
-        const page = await fixture({ ...disabled, hide_bottom_grok: !!(mask & 1), hide_nav_notifications: !!(mask & 2), hide_nav_messages: !!(mask & 4) }, '/home', 420);
+        const page = await fixture({ ...disabled, hide_nav_grok: !!(mask & 1), hide_nav_notifications: !!(mask & 2), hide_nav_messages: !!(mask & 4) }, '/home', 420);
         const routes = ['/home', '/explore', '/i/grok', '/notifications', '/i/chat'];
         const slots = routes.map(path => '<div class="relative flex min-w-0 flex-1" style="flex:1;min-width:0"><a href="' + path + '" style="display:block;height:54px;border-radius:99px">Link</a></div>');
         page.doc.body.insertAdjacentHTML('beforeend', '<div class="sticky bottom-[var(--x-bottom-bar-offset)]">' +
@@ -348,7 +348,7 @@ try {
         page.frame.remove();
     }
     for (const enabled of [false, true]) {
-        const page = await fixture({ ...disabled, hide_top_nav: true, hide_show_posts_prompt: enabled, hide_bottom_grok: enabled, hide_nav_notifications: enabled, hide_nav_messages: enabled }, '/home', 420);
+        const page = await fixture({ ...disabled, hide_top_nav: true, hide_show_posts_prompt: enabled, hide_nav_grok: enabled, hide_nav_notifications: enabled, hide_nav_messages: enabled }, '/home', 420);
         page.doc.body.insertAdjacentHTML('beforeend',
             '<main><header class="x-page-header-surface"><div class="grid h-[53px] sm:hidden">X</div><div role="tablist" id="layout-tabs">For you</div></header>' +
             '<button id="layout-prompt">显示 70 条帖子</button><div role="article"><button id="layout-post-button">显示 70 条帖子</button></div></main>' +

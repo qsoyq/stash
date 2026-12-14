@@ -10,10 +10,10 @@ desc: |-
     5. 隐藏首页快捷发帖（默认开）
     6. 隐藏聊天抽屉（默认开）
     7. 隐藏右侧趋势（默认开）：保留右侧栏的其他内容
-    8. 隐藏左侧 Grok 入口（默认开）
-    9. 隐藏底部 Grok 入口（默认开）
-    10. 完整隐藏底部导航栏（默认关）：仅移动端
-    11. 上滑隐藏底部导航栏（默认开）：下滑或回到顶部时重新显示，仅移动端
+    8. 隐藏导航 Grok（默认开）：隐藏移动端底栏和桌面左栏的 Grok 入口，不影响 Grok 浮窗和帖子内的按钮
+    9. 完整隐藏导航栏（默认关）：隐藏移动端底栏或桌面左栏，优先于滚动隐藏。桌面左栏内的发帖和账户入口也会隐藏
+    10. 滚动隐藏导航栏（默认开）：向下滚动时隐藏移动端底栏或桌面左栏，向上滚动或回到顶部时恢复。桌面保留左栏空间，避免阅读列跳动
+    11. 隐藏快捷发帖按钮（默认开）：隐藏移动端悬浮按钮和桌面左栏发帖按钮。首页发帖框由「隐藏首页快捷发帖」独立控制
     12. 隐藏通知入口（默认关）：同时作用于移动端底部导航和桌面左侧导航
     13. 隐藏对话入口（默认关）：同时作用于移动端底部导航和桌面左侧导航
     14. 隐藏通知未读数角标（默认关）：保留通知入口
@@ -22,26 +22,25 @@ desc: |-
     17. 隐藏左侧 Jobs 入口（默认开）
     18. 隐藏账户菜单（默认开）
     19. 隐藏 Grok 浮窗（默认开）
-    20. 隐藏移动端悬浮发帖按钮（默认开）
-    21. 隐藏回复权限提示（默认开）
-    22. 隐藏推文 Grok 操作按钮（默认开）
-    23. 隐藏推文翻译按钮（默认开）
-    24. 隐藏 Automated 内容块（默认开）
-    25. 隐藏垃圾回复展开提示（默认开）
-    26. 自定义阅读列宽度（默认开）：桌面宽度至少 1000px 时生效
-    27. 首页阅读列宽度（默认 65%）
-    28. 其他页面阅读列宽度（默认 55%）
-    29. 阅读列居中（默认开）：桌面端右侧栏收起时生效
-    30. 详情页 Esc 返回（默认开）
-    31. 详情页双击返回（默认关）：正文或非交互留白处双击返回上一页；不作用于链接、媒体、回复卡片和输入区
-    32. 页面布局诊断（默认关）：显示「复制诊断信息」按钮
-    33. CSP 策略（默认移除 CSP）：保留 CSP 可能导致页面功能失效
-    34. 视频文件（默认开）：在网页视频下方提供画质选择、打开原文件、复制地址、保存视频及调试信息；不改变账号订阅状态
-    35. 在 Safari 打开时关闭视频弹窗（默认开）：仅 iPhone/iPad 主屏幕上的 X 网页应用
-    36. 分享菜单下载（实验）（默认关）：点击网页分享菜单的「下载视频」按保存方式处理最高画质 MP4；不改变账号订阅状态，作者明确禁止下载时保留原行为
-    37. 视频保存方式（默认系统分享）：作用于两个视频保存入口；系统分享由设备提供操作，iPhone 可尝试「存储视频」，不支持时提供浏览器下载
-    38. 图片文件（默认关）：在帖子图片区域下方选择全部或部分原图保存，也可复制单张原图地址；引用帖独立处理，不包含视频封面
-    39. 图片保存方式（默认系统分享）：所选图片一次交给系统分享面板，iPhone 可尝试存储到相册；不支持时提供浏览器下载，也可选择逐张浏览器下载
+    20. 隐藏回复权限提示（默认开）
+    21. 隐藏推文 Grok 操作按钮（默认开）
+    22. 隐藏推文翻译按钮（默认开）
+    23. 隐藏 Automated 内容块（默认开）
+    24. 隐藏垃圾回复展开提示（默认开）
+    25. 自定义阅读列宽度（仅桌面布局）（默认开）：桌面宽度至少 1000px 时生效
+    26. 首页阅读列宽度（仅桌面布局）（默认 65%）
+    27. 其他页面阅读列宽度（仅桌面布局）（默认 55%）
+    28. 阅读列居中（仅桌面布局）（默认开）：桌面端右侧栏收起时生效
+    29. 详情页 Esc 返回（默认开）
+    30. 详情页双击返回（默认关）：正文或非交互留白处双击返回上一页；不作用于链接、媒体、回复卡片和输入区
+    31. 页面布局诊断（默认关）：显示「复制诊断信息」按钮
+    32. CSP 策略（默认移除 CSP）：保留 CSP 可能导致页面功能失效
+    33. 视频文件（默认开）：在网页视频下方提供画质选择、打开原文件、复制地址、保存视频及调试信息；不改变账号订阅状态
+    34. 在 Safari 打开时关闭视频弹窗（仅移动端）（默认开）：仅 iPhone/iPad 主屏幕上的 X 网页应用
+    35. 分享菜单下载（实验）（默认关）：点击网页分享菜单的「下载视频」按保存方式处理最高画质 MP4；不改变账号订阅状态，作者明确禁止下载时保留原行为
+    36. 视频保存方式（默认系统分享）：作用于两个视频保存入口；系统分享由设备提供操作，iPhone 可尝试「存储视频」，不支持时提供浏览器下载
+    37. 图片文件（默认关）：在帖子图片区域下方选择全部或部分原图保存，也可复制单张原图地址；引用帖独立处理，不包含视频封面
+    38. 图片保存方式（默认系统分享）：所选图片一次交给系统分享面板，iPhone 可尝试存储到相册；不支持时提供浏览器下载，也可选择逐张浏览器下载
 category: ad
 icon: https://raw.githubusercontent.com/qsoyq/icons/main/assets/icon/x.png
 arguments-version: 1
@@ -54,6 +53,7 @@ arguments:
     hide_new_tweets_alert:
         type: switch
         title: 页面组件 · 隐藏新推文提示
+        description: 过滤接口返回的新推文提示，与时间线顶部的「显示 N 帖子」加载条独立
         default: true
     hide_show_posts_prompt:
         type: switch
@@ -68,10 +68,12 @@ arguments:
     hide_home_composer:
         type: switch
         title: 页面组件 · 隐藏首页快捷发帖
+        description: 隐藏首页时间线上方的发帖区，不影响快捷发帖按钮和详情页回复框
         default: true
     hide_chat_drawer:
         type: switch
         title: 页面组件 · 隐藏聊天抽屉
+        description: 隐藏聊天抽屉和桌面右下角的聊天浮窗入口，保留导航中的对话入口和已展开的聊天窗口
         default: true
     hide_sidebar_trends:
         type: switch
@@ -80,36 +82,37 @@ arguments:
         default: true
     hide_nav_grok:
         type: switch
-        title: 页面组件 · 隐藏左侧 Grok 入口
-        default: true
-    hide_bottom_grok:
-        type: switch
-        title: 页面组件 · 隐藏底部 Grok 入口
-        description: 隐藏移动端底部导航的 Grok 入口，不影响左侧入口或 Grok 浮窗
+        title: 导航栏 · 隐藏导航 Grok
+        description: 隐藏移动端底栏和桌面左栏的 Grok 入口，不影响 Grok 浮窗和帖子内的按钮
         default: true
     hide_bottom_bar:
         type: switch
-        title: 底部导航 · 完整隐藏底部导航栏
-        description: 隐藏移动端底部整条导航栏；桌面端没有底部导航栏，不受影响
+        title: 导航栏 · 完整隐藏导航栏
+        description: 隐藏移动端底栏或桌面左栏，优先于滚动隐藏。桌面左栏内的发帖和账户入口也会隐藏
         default: false
     hide_bottom_bar_on_scroll:
         type: switch
-        title: 底部导航 · 上滑隐藏底部导航栏
-        description: 浏览时向上滑动隐藏移动端底部导航栏，向下滑动或回到顶部时重新显示；开启「完整隐藏底部导航栏」时此项无效
+        title: 导航栏 · 滚动隐藏导航栏
+        description: 向下滚动时隐藏移动端底栏或桌面左栏，向上滚动或回到顶部时恢复。桌面保留左栏空间，避免阅读列跳动
+        default: true
+    hide_floating_post_button:
+        type: switch
+        title: 导航栏 · 隐藏快捷发帖按钮
+        description: 隐藏移动端悬浮按钮和桌面左栏发帖按钮。首页发帖框由「隐藏首页快捷发帖」独立控制
         default: true
     hide_nav_notifications:
         type: switch
-        title: 底部导航 · 隐藏通知入口
+        title: 导航栏 · 隐藏通知入口
         description: 隐藏移动端底部导航和桌面左侧导航中的通知入口
         default: false
     hide_nav_messages:
         type: switch
-        title: 底部导航 · 隐藏对话入口
+        title: 导航栏 · 隐藏对话入口
         description: 隐藏移动端底部导航和桌面左侧导航中的私信/聊天入口
         default: false
     hide_notification_badge:
         type: switch
-        title: 底部导航 · 隐藏通知未读数角标
+        title: 导航栏 · 隐藏通知未读数角标
         description: 仅隐藏通知入口上的未读数量，保留通知入口；同时作用于桌面左侧导航
         default: false
     hide_nav_premium:
@@ -131,10 +134,7 @@ arguments:
     hide_grok_drawer:
         type: switch
         title: 页面组件 · 隐藏 Grok 浮窗
-        default: true
-    hide_floating_post_button:
-        type: switch
-        title: 页面组件 · 隐藏移动端悬浮发帖按钮
+        description: 隐藏 Grok 浮窗入口，保留已展开的窗口。导航入口和帖子内的按钮分别控制
         default: true
     hide_reply_permissions:
         type: switch
@@ -160,34 +160,34 @@ arguments:
         default: true
     enable_custom_layout:
         type: switch
-        title: 阅读与操作 · 自定义阅读列宽度
+        title: 阅读与操作 · 自定义阅读列宽度（仅桌面布局）
         description: 桌面宽度至少 1000px 时使用下方比例，关闭后保留网站原有宽度
         default: true
     home_width_vw:
         type: input
         value-type: integer
-        title: 阅读与操作 · 首页阅读列宽度
-        description: 占视口宽度的百分比，仅在启用自定义阅读列宽度时生效；可用空间不足时自动收缩
+        title: 阅读与操作 · 首页阅读列宽度（仅桌面布局）
+        description: 占视口宽度的百分比，启用自定义阅读列宽度且视口至少 1000px 时生效。新版桌面布局右栏可见时为其预留至少 320px
         default: 65
         minimum: 30
         maximum: 100
     page_width_vw:
         type: input
         value-type: integer
-        title: 阅读与操作 · 其他页面阅读列宽度
-        description: 占视口宽度的百分比，仅在启用自定义阅读列宽度时生效；可用空间不足时自动收缩
+        title: 阅读与操作 · 其他页面阅读列宽度（仅桌面布局）
+        description: 占视口宽度的百分比，启用自定义阅读列宽度且视口至少 1000px 时生效。新版桌面布局右栏可见时为其预留至少 320px
         default: 55
         minimum: 30
         maximum: 100
     center_primary_column:
         type: switch
-        title: 阅读与操作 · 阅读列居中
-        description: 桌面端右侧栏收起时将阅读列居中；右侧栏有可见内容时保留网站列布局，避免重叠
+        title: 阅读与操作 · 阅读列居中（仅桌面布局）
+        description: 视口至少 1000px 且右栏收起时，在左侧导航之外的可用空间内居中
         default: true
     enable_escape_back:
         type: switch
         title: 阅读与操作 · 详情页 Esc 返回
-        description: 在推文详情按 Esc 返回上一页，输入框内不触发
+        description: 使用键盘在推文详情按 Esc 返回上一页，输入框内不触发
         default: true
     enable_double_tap_back:
         type: switch
@@ -216,7 +216,7 @@ arguments:
         default: true
     close_video_panel_on_safari_open:
         type: switch
-        title: 阅读与操作 · 在 Safari 打开时关闭视频弹窗
+        title: 阅读与操作 · 在 Safari 打开时关闭视频弹窗（仅移动端）
         description: 在 iPhone/iPad 主屏幕上的 X 网页应用中，点「在 Safari 打开」时同时关闭「视频文件」弹窗；关闭此开关后仍会打开视频，但返回 X 时弹窗保持打开
         default: true
     enable_share_menu_download:
@@ -268,7 +268,7 @@ http:
             max-size: 2097152
             require-body: true
             timeout: 10
-            argument: '{"block_ads_and_recommendations":${args.block_ads_and_recommendations|json},"hide_top_nav":${args.hide_top_nav|json},"hide_home_composer":${args.hide_home_composer|json},"hide_chat_drawer":${args.hide_chat_drawer|json},"hide_sidebar_trends":${args.hide_sidebar_trends|json},"hide_nav_grok":${args.hide_nav_grok|json},"hide_bottom_grok":${args.hide_bottom_grok|json},"hide_nav_premium":${args.hide_nav_premium|json},"hide_nav_verified_orgs":${args.hide_nav_verified_orgs|json},"hide_nav_jobs":${args.hide_nav_jobs|json},"hide_account_menu":${args.hide_account_menu|json},"hide_grok_drawer":${args.hide_grok_drawer|json},"hide_floating_post_button":${args.hide_floating_post_button|json},"hide_reply_permissions":${args.hide_reply_permissions|json},"hide_grok_actions":${args.hide_grok_actions|json},"hide_translate_button":${args.hide_translate_button|json},"hide_automated_content":${args.hide_automated_content|json},"hide_probable_spam_prompt":${args.hide_probable_spam_prompt|json},"enable_custom_layout":${args.enable_custom_layout|json},"home_width_vw":${args.home_width_vw|json},"page_width_vw":${args.page_width_vw|json},"center_primary_column":${args.center_primary_column|json},"enable_escape_back":${args.enable_escape_back|json},"enable_double_tap_back":${args.enable_double_tap_back|json},"enable_layout_diagnostics":${args.enable_layout_diagnostics|json},"hide_bottom_bar":${args.hide_bottom_bar|json},"hide_bottom_bar_on_scroll":${args.hide_bottom_bar_on_scroll|json},"hide_nav_notifications":${args.hide_nav_notifications|json},"hide_nav_messages":${args.hide_nav_messages|json},"hide_notification_badge":${args.hide_notification_badge|json},"hide_show_posts_prompt":${args.hide_show_posts_prompt|json},"enable_video_tools":${args.enable_video_tools|json},"close_video_panel_on_safari_open":${args.close_video_panel_on_safari_open|json},"enable_share_menu_download":${args.enable_share_menu_download|json},"video_save_method":${args.video_save_method|json},"enable_image_tools":${args.enable_image_tools|json},"image_save_method":${args.image_save_method|json}}'
+            argument: '{"block_ads_and_recommendations":${args.block_ads_and_recommendations|json},"hide_top_nav":${args.hide_top_nav|json},"hide_home_composer":${args.hide_home_composer|json},"hide_chat_drawer":${args.hide_chat_drawer|json},"hide_sidebar_trends":${args.hide_sidebar_trends|json},"hide_nav_grok":${args.hide_nav_grok|json},"hide_nav_premium":${args.hide_nav_premium|json},"hide_nav_verified_orgs":${args.hide_nav_verified_orgs|json},"hide_nav_jobs":${args.hide_nav_jobs|json},"hide_account_menu":${args.hide_account_menu|json},"hide_grok_drawer":${args.hide_grok_drawer|json},"hide_floating_post_button":${args.hide_floating_post_button|json},"hide_reply_permissions":${args.hide_reply_permissions|json},"hide_grok_actions":${args.hide_grok_actions|json},"hide_translate_button":${args.hide_translate_button|json},"hide_automated_content":${args.hide_automated_content|json},"hide_probable_spam_prompt":${args.hide_probable_spam_prompt|json},"enable_custom_layout":${args.enable_custom_layout|json},"home_width_vw":${args.home_width_vw|json},"page_width_vw":${args.page_width_vw|json},"center_primary_column":${args.center_primary_column|json},"enable_escape_back":${args.enable_escape_back|json},"enable_double_tap_back":${args.enable_double_tap_back|json},"enable_layout_diagnostics":${args.enable_layout_diagnostics|json},"hide_bottom_bar":${args.hide_bottom_bar|json},"hide_bottom_bar_on_scroll":${args.hide_bottom_bar_on_scroll|json},"hide_nav_notifications":${args.hide_nav_notifications|json},"hide_nav_messages":${args.hide_nav_messages|json},"hide_notification_badge":${args.hide_notification_badge|json},"hide_show_posts_prompt":${args.hide_show_posts_prompt|json},"enable_video_tools":${args.enable_video_tools|json},"close_video_panel_on_safari_open":${args.close_video_panel_on_safari_open|json},"enable_share_menu_download":${args.enable_share_menu_download|json},"video_save_method":${args.video_save_method|json},"enable_image_tools":${args.enable_image_tools|json},"image_save_method":${args.image_save_method|json}}'
             type: response
             debug: false
 script-providers:

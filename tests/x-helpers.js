@@ -3,7 +3,7 @@
 function xFunctions(source, realm = globalThis, globals = {}) {
     const environment = { $script: { type: 'fixture' }, $done() {}, ...globals };
     return new realm.Function(...Object.keys(environment), `${source}
-        return { getXOptions, nextScrollState, LAYOUT_DIAGNOSTICS_URL, X_SCRIPT_VERSION,
+        return { getXOptions, splitXOptions, nextScrollState, LAYOUT_DIAGNOSTICS_URL, X_SCRIPT_VERSION,
             removeAds: (document, options, diagnostic) => removeAds(document, splitXOptions(options), diagnostic),
             removeAdsCode: options => removeAdsCode({ options: splitXOptions(options)?.layout || {}, navigation: getXNavigationSelectors() },
                 { subscribeXRoute, nextScrollState }) };`)(...Object.values(environment));

@@ -31,7 +31,6 @@ function getXOptions(argument) {
         hide_chat_drawer: true,
         hide_sidebar_trends: true,
         hide_nav_grok: true,
-        hide_bottom_grok: true,
         hide_nav_premium: true,
         hide_nav_verified_orgs: true,
         hide_nav_jobs: true,
@@ -79,6 +78,13 @@ function getXOptions(argument) {
             options[key] = supplied[key]
         } else if (['video_save_method', 'image_save_method'].includes(key) && ['browser', 'system_share'].includes(supplied[key])) {
             options[key] = supplied[key]
+        }
+    }
+    // Old overrides sent separate Grok flags and did not apply mobile defaults to the rail.
+    if (typeof supplied.hide_bottom_grok === 'boolean') {
+        options.hide_bottom_grok = supplied.hide_bottom_grok
+        for (const key of ['hide_desktop_sidebar', 'hide_desktop_sidebar_on_scroll', 'hide_desktop_post_button']) {
+            options[key] = supplied[key] === true
         }
     }
     return options
@@ -159,19 +165,33 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     const hiddenClass = 'x-ad-hidden'
     const sidebarClass = 'x-ad-empty-sidebar'
     const autoHideBottomBar = options.hide_bottom_bar_on_scroll && !options.hide_bottom_bar
+    const autoHideRail = options.hide_desktop_sidebar_on_scroll && !options.hide_desktop_sidebar
+    const autoHideNavigation = autoHideBottomBar || autoHideRail
     const needsUpdates = Object.entries(options).some(([key, value]) =>
         !['enable_escape_back', 'enable_double_tap_back'].includes(key) && value === true)
+    // The desktop rail can be present below the custom column width breakpoint.
+    const rail = "[class~='group/app-frame'] div[class*='--x-sidebar-expanded']:has(nav > a[href='/home'])"
+    const desktopRail = `:is(${rail}, header[role='banner']:has(nav a[href='/home']):not(:has([data-testid='BottomBar'])))`
+    const dock = "[data-slot='xds-dock-window']"
+    const navLink = selector => `header a:is(${selector}), ${rail} nav > a:is(${selector})`
+    const post = ":is([role='article'], main[class*='--x-main-column-width'] article)"
     const simpleRules = [
+        ['hide_desktop_sidebar', desktopRail],
+        ['hide_desktop_post_button', `${desktopRail} :is(a[href='/compose/post'], a[href='/compose/tweet'], [data-testid='SideNav_NewTweet_Button'])`],
         ['hide_chat_drawer', "[data-testid='chat-drawer-main']"],
-        ['hide_nav_grok', "header a[aria-label='Grok'], header a[href='/i/grok']"],
-        ['hide_nav_premium', "header a[aria-label='Premium'], header a[href='/i/premium_sign_up']"],
-        ['hide_nav_verified_orgs', "header a[aria-label='Verified Orgs'], header a[href='/i/verified-orgs-signup']"],
-        ['hide_nav_jobs', "header a[aria-label='Jobs'], header a[href='/jobs']"],
-        ['hide_account_menu', "header button:is([aria-label='Account menu'], [aria-label='账号菜单'], [aria-label='帳號選單']), header [data-testid='SideNav_AccountSwitcher_Button']"],
+        ['hide_nav_grok', navLink("[aria-label='Grok'], [href='/i/grok']")],
+        ['hide_nav_premium', navLink("[aria-label='Premium'], [href='/i/premium_sign_up']")],
+        ['hide_nav_verified_orgs', navLink("[aria-label='Verified Orgs'], [href='/i/verified-orgs-signup']")],
+        ['hide_nav_jobs', navLink("[aria-label='Jobs'], [href='/jobs'], [href='/i/jobs']")],
+        ['hide_account_menu', `:is(header, ${rail}) :is(button[aria-label='Account menu'], button[aria-label='账号菜单'], button[aria-label='帳號選單'], [data-testid='SideNav_AccountSwitcher_Button'])`],
+        ['hide_grok_drawer', `${dock}:has(> button[aria-expanded='false'][aria-label*='Grok'])`],
+        ['hide_chat_drawer', `${dock}:has(> button[aria-expanded='false']:is([aria-label='聊天'], [aria-label='Chat'], [aria-label='Messages'], [aria-label='私信']))`],
+        ['hide_home_composer', "html.x-ad-home-layout main[class*='--x-main-column-width'] header.x-page-header-surface:has([role='tablist']) + div:has(> form input[type='file'][accept*='image/'][accept*='video/'])"],
+        ['hide_sidebar_trends', "main[class*='--x-main-column-width'] + aside section:has(> a[href='/explore']):has(> div > section[aria-labelledby] > h2.sr-only):has(a[href^='/search?'])"],
         ['hide_floating_post_button', `[data-testid='FloatingActionButtonBase'], ${mobileControls}:has(> nav.row-start-2) > button.row-start-1.size-12:has(> svg)`],
         ['hide_grok_drawer', "[data-testid='GrokDrawer']"],
-        ['hide_grok_actions', "button[aria-label='Grok actions'], [role='article'] [class~='@container/post'] button:has(svg path[d^='m9.27 15.28 7.98-5.92'])"],
-        ['hide_translate_button', "button[aria-label='Translate post'], [role='article'] button:is([aria-label='翻译帖子'], [aria-label='翻譯貼文'], [aria-label='Translate Tweet'])"],
+        ['hide_grok_actions', `button[aria-label='Grok actions'], ${post} [class~='@container/post'] button:has(svg path[d^='m9.27 15.28 7.98-5.92'])`],
+        ['hide_translate_button', `button[aria-label='Translate post'], ${post} button:is([aria-label='翻译帖子'], [aria-label='翻譯貼文'], [aria-label='Translate Tweet'])`],
         ['hide_reply_permissions', "[data-testid='tweetReplyRestrictions'], [data-testid='reply-restrictions']"],
         ['hide_sidebar_trends', `${sidebarColumn} :is([data-testid='trend'], [data-testid='trends'])`],
         ['block_ads_and_recommendations', `${sidebarColumn} :is([data-testid='premium-signup'], [data-testid='super-upsell-UpsellCardRenderProperties'])`],
@@ -195,6 +215,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             background-color: var(--x-fg-alpha-10, color-mix(in srgb, currentColor 10%, transparent)) !important;
         }
         ` : ''}
+        ${autoHideRail ? `html.x-ad-rail-collapsed ${desktopRail}:not(:focus-within) { visibility: hidden !important; }` : ''}
         ${autoHideBottomBar ? `
         .x-ad-bottom-bar-autohide { transition: transform 0.2s ease, opacity 0.2s ease !important; }
         .x-ad-bottom-bar-collapsed {
@@ -298,9 +319,15 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         }
         const article = target.closest("article, [role='article']")
         if (article) {
-            const permalink = Array.from(article.querySelectorAll('a[href]')).some(link =>
-                link.closest("article, [role='article']") === article && !link.parentElement.closest("[role='link'], [data-testid='quoteTweet']") && link.querySelector('time') &&
-                new URL(link.getAttribute('href'), window.location.href).pathname.replace(/\/$/, '') === current)
+            // Desktop detail timestamps can be plain active links without a time element.
+            const modernDetail = article.matches("main[class*='--x-main-column-width'] article:not([role])") &&
+                !article.parentElement.closest("article, [role='article']")
+            const permalink = Array.from(article.querySelectorAll('a[href]')).some(link => {
+                if (link.closest("article, [role='article']") !== article || link.parentElement.closest("[role='link'], [data-testid='quoteTweet'], [data-slot='embedded-tweet-frame']")) return false
+                if (!link.querySelector('time') && !(modernDetail && link.matches('span > a.x-link.active.text-secondary'))) return false
+                const url = new URL(link.getAttribute('href'), window.location.href)
+                return url.origin === new URL(window.location.href).origin && url.pathname.replace(/\/$/, '') === current
+            })
             return permalink ? article : null
         }
         // Unrecognized timeline cells may have React click handlers without a role.
@@ -396,7 +423,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             })
         }
         if (options.hide_bottom_grok && window.innerWidth < 1000) {
-            find(root, "nav a[href='/i/grok'], [data-testid='BottomBar'] a[href='/i/grok']").forEach(link => {
+            find(root, `:is(${bottomBar}) a[href='/i/grok']`).forEach(link => {
                 if (!link.closest('header, article')) hide(link.closest(mobileBottomBar) ? navigationItem(link) : link, 'bottom-grok')
             })
         }
@@ -427,7 +454,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             })
         }
         if (options.hide_translate_button) {
-            find(root, "[role='article'] article :is(button, [role='button'])").forEach(button => {
+            find(root, ":is([role='article'], main[class*='--x-main-column-width']) article :is(button, [role='button'])").forEach(button => {
                 if (!button.closest("[data-testid='tweetText'], .whitespace-pre-wrap") && ['Translate post', '翻译帖子', '翻譯貼文'].includes(button.textContent.trim())) hide(button, 'translate')
             })
         }
@@ -510,7 +537,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     }
 
     function updateLayout() {
-        if (options.enable_custom_layout) setClass(document.documentElement, 'x-ad-home-layout', path.startsWith('/home'))
+        if (options.enable_custom_layout || options.hide_home_composer) setClass(document.documentElement, 'x-ad-home-layout', path === '/home' || path === '/home/')
         if (options.hide_top_nav) {
             document.querySelectorAll("header[role='banner']").forEach(header => {
                 const hasNavigation = header.querySelector("nav, a, button, input, [data-testid='TopNavBar']") !== null
@@ -636,7 +663,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             if (fullUpdate || domDirty || roots.size) reconcile(fullUpdate ? [document] : Array.from(roots))
             if (fullUpdate || layoutDirty) updateLayout()
             if (autoHideBottomBar && (fullUpdate || barsDirty)) refreshBars()
-            if (autoHideBottomBar && scrollDirty) {
+            if (autoHideNavigation && scrollDirty) {
                 const max = maxScrollY()
                 // Shrinking content can clamp the window's position without a user
                 // gesture. Do not interpret that clamp as an upward scroll.
@@ -644,8 +671,9 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
                 const next = nextScrollState(previous, currentScrollY())
                 const changed = next.collapsed !== scrollState.collapsed
                 scrollState = next
-                if (changed) renderBars()
+                if (changed && autoHideBottomBar) renderBars()
             }
+            if (autoHideRail) setClass(document.documentElement, 'x-ad-rail-collapsed', scrollState.collapsed)
             fullUpdate = layoutDirty = barsDirty = scrollDirty = domDirty = false
             roots.clear()
         } finally { observe() }
@@ -713,6 +741,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         bottomBarTargets.forEach(element => element.classList.remove('x-ad-bottom-bar-autohide', 'x-ad-bottom-bar-collapsed'))
         restoreCenter()
         setLayoutGrid(null)
+        if (autoHideRail) setClass(document.documentElement, 'x-ad-rail-collapsed', false)
         setClass(document.documentElement, 'x-ad-home-layout', previousHomeClass)
         if (options.hide_top_nav) {
             setClass(document.documentElement, 'x-ad-hide-top-nav', previousTopNavClass)
@@ -778,7 +807,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         flush()
         listen(window, 'resize', refresh)
         listen(window.visualViewport || window, 'resize', () => { layoutDirty = barsDirty = true; schedule() })
-        if (autoHideBottomBar) listen(window, 'scroll', () => { scrollDirty = true; schedule() }, { passive: true })
+        if (autoHideNavigation) listen(window, 'scroll', () => { scrollDirty = true; schedule() }, { passive: true })
         listen(window, 'pageshow', resume)
         listen(window, 'focus', resume)
         listen(window, 'pagehide', pause)
@@ -2422,7 +2451,7 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261214.4'
+const X_SCRIPT_VERSION = '20261214.7'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
 
 async function loadLayoutDiagnosticsSource() {
@@ -2450,6 +2479,11 @@ function splitXOptions(options) {
         video_save_method, enable_image_tools, image_save_method, ...layout } = options
     const media = { enable_video_tools, close_video_panel_on_safari_open, enable_share_menu_download,
         video_save_method, enable_image_tools, image_save_method }
+    // Keep the existing Stash keys while sharing each control across both layouts.
+    layout.hide_bottom_grok ??= layout.hide_nav_grok
+    layout.hide_desktop_sidebar ??= layout.hide_bottom_bar
+    layout.hide_desktop_sidebar_on_scroll ??= layout.hide_bottom_bar_on_scroll
+    layout.hide_desktop_post_button ??= layout.hide_floating_post_button
     const useLayout = Object.values(layout).includes(true)
     const useMedia = enable_video_tools || enable_share_menu_download || enable_image_tools
     if (!useLayout && !useMedia && !enable_layout_diagnostics) return null
