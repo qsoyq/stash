@@ -175,6 +175,9 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     const dock = "[data-slot='xds-dock-window']"
     const navLink = selector => `header a:is(${selector}), ${rail} nav > a:is(${selector})`
     const post = ":is([role='article'], main[class*='--x-main-column-width'] article)"
+    // X renders the composer before the tablist is hydrated. Identify it independently.
+    const homeHeader = "header:is(.x-page-header-surface, [data-page-header])"
+    const homeComposer = "div:has(> form input[type='file'][accept*='image/'][accept*='video/'])"
     const simpleRules = [
         ['hide_desktop_sidebar', desktopRail],
         ['hide_desktop_post_button', `${desktopRail} :is(a[href='/compose/post'], a[href='/compose/tweet'], [data-testid='SideNav_NewTweet_Button'])`],
@@ -186,7 +189,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         ['hide_account_menu', `:is(header, ${rail}) :is(button[aria-label='Account menu'], button[aria-label='账号菜单'], button[aria-label='帳號選單'], [data-testid='SideNav_AccountSwitcher_Button'])`],
         ['hide_grok_drawer', `${dock}:has(> button[aria-expanded='false'][aria-label*='Grok'])`],
         ['hide_chat_drawer', `${dock}:has(> button[aria-expanded='false']:is([aria-label='聊天'], [aria-label='Chat'], [aria-label='Messages'], [aria-label='私信']))`],
-        ['hide_home_composer', "html.x-ad-home-layout main[class*='--x-main-column-width'] header.x-page-header-surface:has([role='tablist']) + div:has(> form input[type='file'][accept*='image/'][accept*='video/'])"],
+        ['hide_home_composer', `html.x-ad-home-layout main[class*='--x-main-column-width'] ${homeHeader} + ${homeComposer}`],
         ['hide_sidebar_trends', "main[class*='--x-main-column-width'] + aside section:has(> a[href='/explore']):has(> div > section[aria-labelledby] > h2.sr-only):has(a[href^='/search?'])"],
         ['hide_floating_post_button', `[data-testid='FloatingActionButtonBase'], ${mobileControls}:has(> nav.row-start-2) > button.row-start-1.size-12:has(> svg)`],
         ['hide_grok_drawer', "[data-testid='GrokDrawer']"],
@@ -206,7 +209,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         ${simpleRules.map(([, selector]) => `${selector} { display: none !important; }`).join('\n')}
         ${options.hide_top_nav ? `
         html.x-ad-hide-top-nav :is(${topNav}) { display: none !important; }
-        html.x-ad-hide-home-tabs main header.x-page-header-surface:has([role='tablist']):not(:has(input, [role='search'])) { display: none !important; }
+        html.x-ad-hide-home-tabs main ${homeHeader}:has([role='tablist'], [data-pinned-timeline]):not(:has(input, [role='search'])) { display: none !important; }
         @media (min-width: 1000px) { ${legacyTopNav} { display: none !important; } }
         ` : ''}
         ${options.hide_bottom_grok || options.hide_nav_notifications || options.hide_nav_messages ? `
@@ -537,7 +540,6 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     }
 
     function updateLayout() {
-        if (options.enable_custom_layout || options.hide_home_composer) setClass(document.documentElement, 'x-ad-home-layout', path === '/home' || path === '/home/')
         if (options.hide_top_nav) {
             document.querySelectorAll("header[role='banner']").forEach(header => {
                 const hasNavigation = header.querySelector("nav, a, button, input, [data-testid='TopNavBar']") !== null
@@ -656,7 +658,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             const nextPath = new URL(window.location.href).pathname
             if (nextPath !== path) {
                 path = nextPath
-                syncTopNavPolicy()
+                syncRoutePolicy()
                 fullUpdate = layoutDirty = barsDirty = true
                 scrollState = { lastY: currentScrollY(), distance: 0, direction: 0, collapsed: false }
             }
@@ -692,16 +694,18 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         listeners.push(() => target.removeEventListener(type, callback, settings))
     }
 
-    function syncTopNavPolicy() {
-        if (!options.hide_top_nav) return
+    function syncRoutePolicy() {
         const route = new URL(window.location.href).pathname
+        const home = route === '/' || route === '/home' || route === '/home/'
+        if (options.enable_custom_layout || options.hide_home_composer) setClass(document.documentElement, 'x-ad-home-layout', home)
+        if (!options.hide_top_nav) return
         setClass(document.documentElement, 'x-ad-hide-top-nav', !route.startsWith('/explore'))
-        setClass(document.documentElement, 'x-ad-hide-home-tabs', route === '/' || route === '/home' || route === '/home/')
+        setClass(document.documentElement, 'x-ad-hide-home-tabs', home)
     }
 
     function refresh() {
         if (destroyed) return
-        syncTopNavPolicy()
+        syncRoutePolicy()
         fullUpdate = layoutDirty = barsDirty = true
         schedule()
     }
@@ -720,7 +724,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         paused = false
         if (frame !== null) window.cancelAnimationFrame(frame)
         frame = null
-        syncTopNavPolicy()
+        syncRoutePolicy()
         scrollState = { lastY: currentScrollY(), distance: 0, direction: 0, collapsed: false }
         fullUpdate = layoutDirty = barsDirty = true
         // Foreground rAF delivery can lag behind lifecycle events. Reconcile and
@@ -802,7 +806,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         listen(document, 'visibilitychange', resetTaps)
     }
     if (needsUpdates) {
-        syncTopNavPolicy()
+        syncRoutePolicy()
         document.head.appendChild(style)
         flush()
         listen(window, 'resize', refresh)
@@ -2451,8 +2455,8 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261214.7'
-const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/browser/layout-diagnostics.js?v=20261214.7'
+const X_SCRIPT_VERSION = '20261214.8'
+const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/browser/layout-diagnostics.js?v=20261214.8'
 
 async function loadLayoutDiagnosticsSource() {
     try {

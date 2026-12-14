@@ -58,6 +58,28 @@ module.exports = async function checkDesktopOptions(browser, engine) {
             await load({ [key]: true });
             await check(id === 'notifications' ? ['notifications', 'badge'] : [id]);
         }
+        for (const hide_top_nav of [false, true]) for (const hide_home_composer of [false, true]) {
+            await load({ hide_top_nav, hide_home_composer, hide_chat_drawer: true });
+            const home = async () => {
+                assert.equal(await page.locator('main header').isVisible(), !hide_top_nav);
+                assert.equal(await page.locator('#composer').isVisible(), !hide_home_composer);
+                assert(await page.locator('#compose-link').isVisible());
+            };
+            await home();
+            await page.locator('main header').evaluate(header => {
+                header.className = '';
+                header.setAttribute('data-page-header', '');
+                header.innerHTML = '<button data-pinned-timeline="for-you">For you</button><button>Following</button><button>+</button>';
+            });
+            await home();
+            await page.evaluate(() => history.pushState({}, '', '/explore'));
+            assert(await page.locator('main header').isVisible());
+            assert(await page.locator('#composer').isVisible());
+            await page.evaluate(() => history.pushState({}, '', '/'));
+            await home();
+            await page.locator('main header').evaluate(header => { header.innerHTML = '<input type="search">'; });
+            assert(await page.locator('main header input').isVisible());
+        }
         await load({ hide_floating_post_button: true });
         await check(['compose-link']);
         const railHidden = ['grok', 'account', 'premium', 'verified', 'jobs', 'notifications', 'messages', 'badge', 'compose-link'];
