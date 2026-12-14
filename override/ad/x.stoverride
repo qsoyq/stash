@@ -272,5 +272,5 @@ http:
             debug: false
 script-providers:
     x:
-        url: https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/ad/x.js?v=20261214.8
+        url: https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/ad/x.js?v=20261214.9
         interval: 86400

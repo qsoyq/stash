@@ -97,8 +97,15 @@ function getXNavigationSelectors() {
     const sidebarColumn = ":is([data-testid='sidebarColumn'], main[class*='--x-main-column-width'] + aside)"
     const mobileControls = "[class*='--x-bottom-bar-offset']"
     const mobileBottomBar = `${mobileControls} > nav[class~='row-start-2']`
+    const homeHeader = "header:is(.x-page-header-surface, [data-page-header])"
+    const classicRow = "[data-testid='primaryColumn'] > div > div"
+    // Only collapse the tab row. Its sticky parent also hosts the new-post prompt.
+    const classicList = "nav [data-testid='ScrollSnap-List'][role='tablist']"
+    const classicTabs = `${classicRow}:first-child > div:has(${classicList} [role='tab']):not(:has([data-testid='toolBar'], [role='textbox'], article, input, [role='search']))`
+    const classicComposer = `${classicRow}:not([role='dialog']):has([data-testid='tweetTextarea_0'][role='textbox']):has([data-testid='toolBar']):not(:has(article, [role='region'], [role='dialog'], [data-testid='cellInnerDiv']))`
     return {
-        legacyTopNav,
+        legacyTopNav, homeHeader, classicTabs, classicComposer,
+        timelineTabs: `main ${homeHeader} [role='tablist'], ${classicRow}:first-child ${classicList}:not([data-testid='toolBar'] *)`,
         primaryColumn, sidebarColumn, mobileControls,
         topNav: `${legacyTopNav}, ${mobileTopNav}`,
         mobileBottomBar,
@@ -160,6 +167,7 @@ function subscribeXRoute(callback) {
 
 // Injected after the body is available. All external helpers travel with the call.
 function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollState }) {
+    const { homeHeader, classicTabs, classicComposer } = navigation
     const { primaryColumn, sidebarColumn, mobileControls, legacyTopNav, topNav, mobileBottomBar, bottomBar } = navigation
     window.__stashXBlocker?.destroy()
     const hiddenClass = 'x-ad-hidden'
@@ -176,7 +184,6 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     const navLink = selector => `header a:is(${selector}), ${rail} nav > a:is(${selector})`
     const post = ":is([role='article'], main[class*='--x-main-column-width'] article)"
     // X renders the composer before the tablist is hydrated. Identify it independently.
-    const homeHeader = "header:is(.x-page-header-surface, [data-page-header])"
     const homeComposer = "div:has(> form input[type='file'][accept*='image/'][accept*='video/'])"
     const simpleRules = [
         ['hide_desktop_sidebar', desktopRail],
@@ -189,6 +196,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         ['hide_account_menu', `:is(header, ${rail}) :is(button[aria-label='Account menu'], button[aria-label='账号菜单'], button[aria-label='帳號選單'], [data-testid='SideNav_AccountSwitcher_Button'])`],
         ['hide_grok_drawer', `${dock}:has(> button[aria-expanded='false'][aria-label*='Grok'])`],
         ['hide_chat_drawer', `${dock}:has(> button[aria-expanded='false']:is([aria-label='聊天'], [aria-label='Chat'], [aria-label='Messages'], [aria-label='私信']))`],
+        ['hide_home_composer', `html.x-ad-home-layout ${classicComposer}`],
         ['hide_home_composer', `html.x-ad-home-layout main[class*='--x-main-column-width'] ${homeHeader} + ${homeComposer}`],
         ['hide_sidebar_trends', "main[class*='--x-main-column-width'] + aside section:has(> a[href='/explore']):has(> div > section[aria-labelledby] > h2.sr-only):has(a[href^='/search?'])"],
         ['hide_floating_post_button', `[data-testid='FloatingActionButtonBase'], ${mobileControls}:has(> nav.row-start-2) > button.row-start-1.size-12:has(> svg)`],
@@ -209,6 +217,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         ${simpleRules.map(([, selector]) => `${selector} { display: none !important; }`).join('\n')}
         ${options.hide_top_nav ? `
         html.x-ad-hide-top-nav :is(${topNav}) { display: none !important; }
+        html.x-ad-hide-home-tabs ${classicTabs},
         html.x-ad-hide-home-tabs main ${homeHeader}:has([role='tablist'], [data-pinned-timeline]):not(:has(input, [role='search'])) { display: none !important; }
         @media (min-width: 1000px) { ${legacyTopNav} { display: none !important; } }
         ` : ''}
@@ -2455,8 +2464,8 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261214.8'
-const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/browser/layout-diagnostics.js?v=20261214.8'
+const X_SCRIPT_VERSION = '20261214.9'
+const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/browser/layout-diagnostics.js?v=20261214.9'
 
 async function loadLayoutDiagnosticsSource() {
     try {
@@ -2538,7 +2547,9 @@ function removeAds(document, features, diagnosticSource = null) {
             publicRoutes: ['/home', '/explore'],
             targets: {
                 topNav: navigation.topNav,
-                timelineTabs: "main header.x-page-header-surface [role='tablist']",
+                timelineTabs: navigation.timelineTabs,
+                classicTabs: navigation.classicTabs,
+                classicComposer: navigation.classicComposer,
                 banner: "header[role='banner']",
                 primaryColumn: navigation.primaryColumn,
                 sidebarColumn: navigation.sidebarColumn,

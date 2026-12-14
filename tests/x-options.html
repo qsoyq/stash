@@ -497,7 +497,7 @@ try {
             const report = frame.contentWindow.__stashLayoutDiagnostics.collect();
             assert(report.options.enable_video_tools === media && report.options.enable_share_menu_download === media, 'Diagnostic report lost the video switches');
             assert(report.options.block_ads_and_recommendations === false, 'Diagnostic report lost the disabled ad filter');
-            assert(['timelineTabs', 'bottomCurrent', 'bottomHighlight'].every(name => Object.hasOwn(report.targets, name)), 'Diagnostic report lost navigation targets');
+            assert(['timelineTabs', 'classicTabs', 'classicComposer', 'bottomCurrent', 'bottomHighlight'].every(name => Object.hasOwn(report.targets, name)), 'Diagnostic report lost navigation targets');
             assert(report.scriptVersion === X_SCRIPT_VERSION, 'Diagnostic report lost main script version');
             assert(report.videoTools.bootstrapPresent === media && report.videoTools.runtimePresent === media, 'Diagnostic report cannot distinguish video startup from the layout runtime');
             if (media) {

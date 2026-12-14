@@ -32,6 +32,18 @@ const html = `<!doctype html><style>
     <div data-slot="xds-dock-window"><button id="chat" aria-label="聊天" aria-expanded="false">Chat</button></div>
     <div data-slot="xds-dock-window"><button id="drawer" aria-label="展开 Grok" aria-expanded="false">Grok</button></div>`;
 
+// The classic composer also has a scrolling tablist. Its controls belong to the composer.
+const tabs = '<nav><div data-testid="ScrollSnap-List" role="tablist"><button role="tab">Tab</button></div></nav>';
+const editor = '<div data-testid="tweetTextarea_0" role="textbox">Text</div><div data-testid="toolBar">' + tabs + '</div>';
+const classic = `<!doctype html><style>body{margin:0}header{position:fixed}</style>
+    <header role="banner">Rail</header><main role="main"><div data-testid="primaryColumn"><div>
+        <div style="position:sticky;top:0"><div id="timeline" style="height:54px">${tabs}<button id="add">+</button></div>
+            <div style="position:absolute"><button role="status">Updates</button></div></div>
+        <div id="composer" style="height:120px"><div>${editor}</div></div>
+        <div><section role="region"><article>Post<div id="reply">${editor}</div></article></section></div>
+        <div role="dialog">${editor}</div>
+    </div></div></main>`;
+
 module.exports = async function checkDesktopOptions(browser, engine) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const errors = [];
@@ -42,8 +54,8 @@ module.exports = async function checkDesktopOptions(browser, engine) {
         notifications: 'hide_nav_notifications', messages: 'hide_nav_messages', trends: 'hide_sidebar_trends', drawer: 'hide_grok_drawer', chat: 'hide_chat_drawer' };
     const url = 'https://x.com/home';
     let body;
-    const load = async options => {
-        body = (await renderX(page, html, options, url)).body;
+    const load = async (options, markup = html) => {
+        body = (await renderX(page, markup, options, url)).body;
         await page.goto(url);
     };
     const check = async hidden => {
@@ -79,6 +91,25 @@ module.exports = async function checkDesktopOptions(browser, engine) {
             await home();
             await page.locator('main header').evaluate(header => { header.innerHTML = '<input type="search">'; });
             assert(await page.locator('main header input').isVisible());
+        }
+        for (const hide_top_nav of [false, true]) for (const hide_home_composer of [false, true]) {
+            await page.setViewportSize({ width: 942, height: 561 });
+            await load({ hide_top_nav, hide_home_composer, hide_chat_drawer: true }, classic);
+            const checkClassic = async home => {
+                const showTabs = !home || !hide_top_nav, showComposer = !home || !hide_home_composer;
+                for (const selector of ['#timeline [role=tab]', '#add']) assert.equal(await page.locator(selector).isVisible(), showTabs, selector);
+                assert.equal(await page.locator('#composer nav').isVisible(), showComposer, 'composer toolbar');
+                for (const selector of ['header', '[role=status]', '#reply nav', '[role=dialog] nav']) assert(await page.locator(selector).isVisible(), selector);
+                assert.equal((await page.locator('article').boundingBox()).y, (showTabs ? 54 : 0) + (showComposer ? 120 : 0));
+            };
+            await checkClassic(true);
+            await resize(1440);
+            for (const path of ['/explore', '/u', '/u/status/1', '/home']) {
+                await page.evaluate(path => history.pushState({}, '', path), path);
+                await checkClassic(path === '/home');
+            }
+            await page.locator('main').evaluate(main => main.replaceWith(main.cloneNode(true)));
+            await checkClassic(true);
         }
         await load({ hide_floating_post_button: true });
         await check(['compose-link']);
