@@ -27,6 +27,9 @@ const html = `<!doctype html><style>
             <article><div class="blank" id="quote"></div><div data-slot="embedded-tweet-frame"><span><a class="x-link active text-secondary" href="/u/status/1">Quote</a></span></div></article>
         </main><aside><input id="search"><section id="trends"><div><section aria-labelledby="label"><h2 class="sr-only" id="label">Trends</h2>
             <a href="/search?q=test">Topic</a></section></div><a href="/explore">More</a></section>
+            <section id="follow"><div><h2>Who to follow</h2></div><div><button>Follow</button></div><a href="/i/connect_people?source=sidebar">More</a></section>
+            <nav id="terms"><span><a href="/tos">Terms</a></span><span><a href="https://x.com/privacy">Privacy</a></span>Cookies</nav>
+            <nav id="help"><a href="/privacy">Privacy</a></nav>
             <section id="keep"><a href="/search?q=other">Other</a></section></aside>
     </div></div>
     <div data-slot="xds-dock-window"><button id="chat" aria-label="聊天" aria-expanded="false">Chat</button></div>
@@ -59,13 +62,19 @@ module.exports = async function checkDesktopOptions(browser, engine) {
         await page.goto(url);
     };
     const check = async hidden => {
-        for (const id of [...Object.keys(switches), 'inline', 'action', 'literal', 'compose-link', 'search', 'keep']) {
+        for (const id of [...Object.keys(switches), 'inline', 'action', 'literal', 'compose-link', 'search', 'keep', 'follow', 'terms', 'help']) {
             assert.equal(await page.locator('#' + id).isVisible(), !hidden.includes(id), id + ' visibility');
         }
     };
     const resize = width => page.setViewportSize({ width, height: 900 });
     try {
         await page.route('**/*', route => route.fulfill({ body, contentType: 'text/html; charset=utf-8' }));
+        await load({ block_ads_and_recommendations: true });
+        await check(['follow', 'terms']);
+        await page.locator('#follow a').evaluate(link => link.setAttribute('href', '/i/connect_people'));
+        await check(['follow', 'terms']);
+        await page.locator('#follow a').evaluate(link => link.setAttribute('href', '/explore'));
+        await check(['terms']);
         for (const [id, key] of Object.entries(switches)) {
             await load({ [key]: true });
             await check(id === 'notifications' ? ['notifications', 'badge'] : [id]);

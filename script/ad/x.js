@@ -207,6 +207,8 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         ['hide_translate_button', `button[aria-label='Translate post'], ${post} button:is([aria-label='翻译帖子'], [aria-label='翻譯貼文'], [aria-label='Translate Tweet'])`],
         ['hide_reply_permissions', "[data-testid='tweetReplyRestrictions'], [data-testid='reply-restrictions']"],
         ['hide_sidebar_trends', `${sidebarColumn} :is([data-testid='trend'], [data-testid='trends'])`],
+        ['block_ads_and_recommendations', `${sidebarColumn} section:has(> a:is([href='/i/connect_people'], [href^='/i/connect_people?']))`],
+        ['block_ads_and_recommendations', `${sidebarColumn} nav:has(a:is([href='/tos'], [href='https://x.com/tos'])):has(a:is([href='/privacy'], [href='https://x.com/privacy']))`],
         ['block_ads_and_recommendations', `${sidebarColumn} :is([data-testid='premium-signup'], [data-testid='super-upsell-UpsellCardRenderProperties'])`],
     ].filter(([key]) => options[key])
     const style = document.createElement('style')
@@ -2519,8 +2521,8 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261214.10'
-const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/browser/layout-diagnostics.js?v=20261214.10'
+const X_SCRIPT_VERSION = '20261214.11'
+const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/browser/layout-diagnostics.js?v=20261214.11'
 
 async function loadLayoutDiagnosticsSource() {
     try {
