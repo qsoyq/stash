@@ -165,6 +165,7 @@ async function checkHomeNavigation(browser, engine, address, touch) {
             const browser = await engine.launch();
             try {
                 await require('./x-lifecycle.cjs')(browser, engine);
+                await require('./x-desktop.cjs')(browser, engine);
                 for (const width of [390, 1440]) {
                     for (const file of files) {
                         const page = await browser.newPage({ viewport: { width, height: 900 } });

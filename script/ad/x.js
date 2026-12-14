@@ -211,6 +211,10 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             [class~='group/app-frame'] .grid[class*='--x-main-column-width'] {
                 --x-main-column-width: var(--stash-column-width) !important;
             }
+            /* The grid already excludes the left rail. Reserve space only for a visible right rail. */
+            [class~='group/app-frame'] .grid.x-ad-with-sidebar {
+                grid-template-columns: min(var(--stash-column-width), max(0px, 100% - 320px)) minmax(0, 1fr) !important;
+            }
             main[class*='--x-main-column-width'] { --x-timeline-max-width: 100% !important; }
             div[data-testid='primaryColumn'] {
                 width: ${options.page_width_vw}vw !important;
@@ -238,6 +242,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     let bottomBarTargets = new Set()
     let barNodes = []
     let centered = null
+    let sidebarGrid = null
     let column = null
     let sidebar = null
     let destroyed = false
@@ -514,6 +519,11 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             sidebarTargets.add(sidebar)
         }
         const showSidebar = sidebar && !empty && window.getComputedStyle(sidebar).display !== 'none'
+        const grid = options.enable_custom_layout && showSidebar && column?.nextElementSibling === sidebar &&
+            column.matches("main[class*='--x-main-column-width']") && column.parentElement.matches(".grid[class*='--x-main-column-width']") ? column.parentElement : null
+        if (sidebarGrid && sidebarGrid !== grid) setClass(sidebarGrid, 'x-ad-with-sidebar', false)
+        sidebarGrid = grid
+        if (sidebarGrid) setClass(sidebarGrid, 'x-ad-with-sidebar', true)
         if (centered && (centered.element !== column || column.style.getPropertyValue('transform') !== centered.applied)) restoreCenter()
         if (!column || !options.center_primary_column || window.innerWidth < 1000 || showSidebar) restoreCenter()
         else {
@@ -684,6 +694,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         sidebarTargets.forEach(element => setClass(element, sidebarClass, false))
         bottomBarTargets.forEach(element => element.classList.remove('x-ad-bottom-bar-autohide', 'x-ad-bottom-bar-collapsed'))
         restoreCenter()
+        if (sidebarGrid) setClass(sidebarGrid, 'x-ad-with-sidebar', false)
         setClass(document.documentElement, 'x-ad-home-layout', previousHomeClass)
         if (options.hide_top_nav) {
             setClass(document.documentElement, 'x-ad-hide-top-nav', previousTopNavClass)
@@ -2393,7 +2404,7 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261214.1'
+const X_SCRIPT_VERSION = '20261214.3'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
 
 async function loadLayoutDiagnosticsSource() {
