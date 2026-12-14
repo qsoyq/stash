@@ -60,6 +60,7 @@ function getXOptions(argument) {
         enable_share_menu_download: false,
         video_save_method: 'browser',
         enable_image_tools: false,
+        preload_carousel_images: false,
         image_save_method: 'system_share',
     }
     if (!argument) return options
@@ -175,8 +176,9 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     const autoHideBottomBar = options.hide_bottom_bar_on_scroll && !options.hide_bottom_bar
     const autoHideRail = options.hide_desktop_sidebar_on_scroll && !options.hide_desktop_sidebar
     const autoHideNavigation = autoHideBottomBar || autoHideRail
-    const needsUpdates = Object.entries(options).some(([key, value]) =>
-        !['enable_escape_back', 'enable_double_tap_back'].includes(key) && value === true)
+    const preloadPhotos = options.preload_carousel_images && window.matchMedia('(pointer: coarse)').matches && typeof IntersectionObserver === 'function'
+    const needsUpdates = preloadPhotos || Object.entries(options).some(([key, value]) =>
+        !['enable_escape_back', 'enable_double_tap_back', 'preload_carousel_images'].includes(key) && value === true)
     // The desktop rail can be present below the custom column width breakpoint.
     const rail = "[class~='group/app-frame'] div[class*='--x-sidebar-expanded']:has(nav > a[href='/home'])"
     const desktopRail = `:is(${rail}, header[role='banner']:has(nav a[href='/home']):not(:has([data-testid='BottomBar'])))`
@@ -495,7 +497,52 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         }
     }
 
+    // Observe the whole strip: slides clipped horizontally never intersect until swiped.
+    const stripSelector = '[class~="group/slides"], [data-testid="ScrollSnap-List"]'
+    const photoSelector = ':is(a[href*="/photo/"], [data-testid="tweetPhoto"]) img[src^="https://pbs.twimg.com/media/"]'
+    const pendingStrips = new Set()
+    const eagerPhotos = new Set()
+    const stripObserver = preloadPhotos ? new IntersectionObserver(entries => {
+        if (paused || destroyed || document.visibilityState === 'hidden') return
+        for (const { target, isIntersecting } of entries) {
+            if (!isIntersecting || !pendingStrips.delete(target)) continue
+            stripObserver.unobserve(target)
+            if (!target.isConnected || !target.matches(stripSelector) || !target.closest('article, [role="article"]')) continue
+            const photos = target.querySelectorAll(photoSelector)
+            if (photos.length < 2) continue
+            for (const photo of photos) {
+                if (photo.loading !== 'lazy') continue
+                // Keep X's srcset, sizes and browser request priorities intact.
+                photo.loading = 'eager'
+                eagerPhotos.add(photo)
+            }
+        }
+    }) : null
+
+    function watchStrips(roots) {
+        for (const strip of pendingStrips) {
+            if (strip.isConnected) continue
+            stripObserver.unobserve(strip)
+            pendingStrips.delete(strip)
+        }
+        for (const photo of eagerPhotos) {
+            if (!photo.isConnected || photo.loading !== 'eager') eagerPhotos.delete(photo)
+        }
+        for (const root of roots) {
+            const strips = find(root, stripSelector)
+            const parent = root.parentElement?.closest(stripSelector)
+            if (parent) strips.push(parent)
+            for (const strip of strips) {
+                if (pendingStrips.has(strip) || !strip.closest('article, [role="article"]')) continue
+                if (!strip.querySelector(photoSelector + '[loading="lazy"]')) continue
+                pendingStrips.add(strip)
+                stripObserver.observe(strip)
+            }
+        }
+    }
+
     function reconcile(changedRoots) {
+        if (stripObserver) watchStrips(changedRoots)
         // A nested nav/cell update also invalidates its managed ancestors. Scan
         // those containers before replacing their reasons; scanning only the
         // descendant cannot rediscover a hidden card/container itself.
@@ -650,7 +697,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         if (widthChanged) { layoutDirty = true; schedule() }
     }) : null
     function observe() {
-        observer?.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'href', 'aria-label', 'role', 'data-testid'] })
+        observer?.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'href', 'aria-label', 'role', 'data-testid', ...(preloadPhotos ? ['src', 'loading'] : [])] })
     }
 
     function schedule() {
@@ -721,6 +768,8 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
 
     function pause() {
         paused = true
+        stripObserver?.disconnect()
+        pendingStrips.clear()
         if (frame !== null) window.cancelAnimationFrame(frame)
         frame = null
         observer?.disconnect()
@@ -744,6 +793,12 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     function destroy() {
         if (destroyed) return
         destroyed = true
+        stripObserver?.disconnect()
+        pendingStrips.clear()
+        for (const photo of eagerPhotos) {
+            if (photo.loading === 'eager') photo.loading = 'lazy'
+        }
+        eagerPhotos.clear()
         resetTaps()
         if (frame !== null) window.cancelAnimationFrame(frame)
         observer?.disconnect()
@@ -2464,8 +2519,8 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261214.9'
-const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/browser/layout-diagnostics.js?v=20261214.9'
+const X_SCRIPT_VERSION = '20261214.10'
+const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/browser/layout-diagnostics.js?v=20261214.10'
 
 async function loadLayoutDiagnosticsSource() {
     try {

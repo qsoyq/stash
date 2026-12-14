@@ -22,9 +22,19 @@ if (new URL(provider).pathname === '/qsoyq/stash/main/script/ad/x.js') {
     assert.equal(new URL(provider).searchParams.get('v'), X_SCRIPT_VERSION);
 }
 const scriptDefaults = getXOptions();
-// New override installations use system sharing; scripts without the parameter
-// retain browser downloads for compatibility with older overrides.
-assert.deepEqual(JSON.parse(expand(override.http.script[0].argument)), { ...scriptDefaults, video_save_method: 'system_share' }, 'Override defaults must enable system sharing without changing legacy script fallbacks');
+const switches = Object.keys(defaults).filter(key => override.arguments[key].type === 'switch');
+assert.deepEqual(switches.filter(key => defaults[key] === false), ['hide_bottom_bar', 'enable_layout_diagnostics']);
+// Keep legacy behavior when older overrides omit these keys.
+const newlyEnabled = [
+    'hide_show_posts_prompt', 'hide_nav_notifications', 'hide_nav_messages', 'hide_notification_badge',
+    'enable_double_tap_back', 'enable_share_menu_download', 'enable_image_tools', 'preload_carousel_images',
+];
+const expectedDefaults = { ...scriptDefaults, video_save_method: 'system_share' };
+for (const key of newlyEnabled) {
+    assert.equal(scriptDefaults[key], false, key);
+    expectedDefaults[key] = true;
+}
+assert.deepEqual(JSON.parse(expand(override.http.script[0].argument)), expectedDefaults);
 const parseOptions = getXOptions;
 assert.equal(parseOptions(expand(override.http.script[0].argument)).video_save_method, 'system_share', 'Override default must reach the script');
 assert.equal(parseOptions(expand(override.http.script[0].argument, { ...defaults, video_save_method: 'browser' })).video_save_method, 'browser', 'Explicit browser download selection must be preserved');
@@ -60,7 +70,7 @@ assert.match(location, /覆写详情 → 参数.*刷新/);
 assert.equal(blank, '');
 assert.equal(items.length, Object.keys(defaults).length);
 const titlesWith = marker => Object.entries(override.arguments).filter(([, item]) => item.title.includes(marker)).map(([key]) => key);
-assert.deepEqual(titlesWith('仅移动端'), ['close_video_panel_on_safari_open']);
+assert.deepEqual(titlesWith('仅移动端'), ['close_video_panel_on_safari_open', 'preload_carousel_images']);
 assert.deepEqual(titlesWith('仅桌面布局'), ['enable_custom_layout', 'home_width_vw', 'page_width_vw', 'center_primary_column']);
 const shared = ['hide_nav_grok', 'hide_bottom_bar', 'hide_bottom_bar_on_scroll', 'hide_floating_post_button'];
 assert.deepEqual(shared.map(key => defaults[key]), [true, false, true, true]);

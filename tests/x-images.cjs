@@ -70,6 +70,38 @@ module.exports = async function checkImages(browser, engine, width) {
             Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { if (window.denyClipboard) throw new Error('Denied');window.copied.push(text); } } });
             document.addEventListener('click', () => { window.delegatedClicks = (window.delegatedClicks || 0) + 1; });
         });
+        const slides = (count, offset = 0) => Array.from({ length: count }, (_, i) =>
+            `<a href="/u/status/808/photo/${i + 1}"><img width="320" height="120" loading="${i + offset ? 'lazy' : 'eager'}" src="https://pbs.twimg.com/media/slide_${i + 1}?name=medium"></a>`).join('');
+        const carousel = `<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body><article>
+            <div class="group/slides" id="strip" style="display:flex;overflow-x:auto">${slides(11)}</div>
+            <div id="grid">${slides(2)}</div>
+            <div class="group/slides" id="single">${slides(1, 1)}</div>
+            <div style="height:3000px"></div>
+            <div id="later" data-testid="ScrollSnap-List">${slides(2)}</div>
+            </article></body></html>`;
+        const lazy = id => page.locator('#' + id + ' img[loading=lazy]').count();
+        for (const enabled of [false, true]) {
+            rewritten = (await renderX(page, carousel, { preload_carousel_images: enabled, hide_chat_drawer: true })).body;
+            await page.goto('https://x.com/u/status/808');
+            await page.waitForFunction(() => window.__stashXBlocker !== undefined);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            if (enabled && width < 600) {
+                await page.waitForFunction(() => [...document.querySelectorAll('#strip img')].every(i => i.loading === 'eager' && i.complete && i.naturalWidth));
+                assert.equal(await page.locator('#strip').evaluate(el => el.scrollLeft), 0);
+                await page.locator('#strip').evaluate(el => el.append(document.querySelector('#grid a:last-child').cloneNode(true)));
+                await page.waitForFunction(() => document.querySelectorAll('#strip img[loading=eager]').length === 12);
+                assert.equal(await lazy('later'), 1);
+                await page.locator('#later').scrollIntoViewIfNeeded();
+                await page.waitForFunction(() => !document.querySelector('#later img[loading=lazy]'));
+                await page.evaluate(() => window.__stashXBlocker.destroy());
+                assert.equal(await lazy('strip'), 11);
+            } else {
+                assert.equal(await lazy('strip'), 10);
+            }
+            assert.equal(await lazy('grid'), 1);
+            assert.equal(await lazy('single'), 1);
+            assert.equal(originals.length, 0);
+        }
         const boot = async (enabled, method = 'system_share', videos = false) => {
             rewritten = (await renderX(page, layoutHTML, {
                 enable_image_tools: enabled, image_save_method: method, enable_video_tools: videos,
