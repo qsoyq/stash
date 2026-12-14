@@ -204,6 +204,14 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         }
         @media (prefers-reduced-motion: reduce) { .x-ad-bottom-bar-autohide { transition: none !important; } }
         ` : ''}
+        ${options.enable_custom_layout || options.center_primary_column ? `
+        @media (min-width: 1000px) {
+            /* Center the single track inside the space left by X's navigation rail. */
+            [class~='group/app-frame'] .grid.x-ad-single-column {
+                grid-template-columns: min(100%, var(--x-main-column-width, 100%)) !important;
+                justify-content: ${options.center_primary_column ? 'center' : 'start'} !important;
+            }
+        }` : ''}
         ${options.enable_custom_layout ? `
         @media (min-width: 1000px) {
             [class~='group/app-frame'] { --stash-column-width: ${options.page_width_vw}vw; }
@@ -242,7 +250,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     let bottomBarTargets = new Set()
     let barNodes = []
     let centered = null
-    let sidebarGrid = null
+    let layoutGrid = null
     let column = null
     let sidebar = null
     let destroyed = false
@@ -493,6 +501,14 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         centered = null
     }
 
+    function setLayoutGrid(grid, showSidebar) {
+        if (layoutGrid && layoutGrid !== grid) layoutGrid.classList.remove('x-ad-with-sidebar', 'x-ad-single-column')
+        layoutGrid = grid
+        if (!grid) return
+        setClass(grid, 'x-ad-with-sidebar', !!showSidebar && options.enable_custom_layout)
+        setClass(grid, 'x-ad-single-column', !showSidebar)
+    }
+
     function updateLayout() {
         if (options.enable_custom_layout) setClass(document.documentElement, 'x-ad-home-layout', path.startsWith('/home'))
         if (options.hide_top_nav) {
@@ -519,22 +535,24 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             sidebarTargets.add(sidebar)
         }
         const showSidebar = sidebar && !empty && window.getComputedStyle(sidebar).display !== 'none'
-        const grid = options.enable_custom_layout && showSidebar && column?.nextElementSibling === sidebar &&
-            column.matches("main[class*='--x-main-column-width']") && column.parentElement.matches(".grid[class*='--x-main-column-width']") ? column.parentElement : null
-        if (sidebarGrid && sidebarGrid !== grid) setClass(sidebarGrid, 'x-ad-with-sidebar', false)
-        sidebarGrid = grid
-        if (sidebarGrid) setClass(sidebarGrid, 'x-ad-with-sidebar', true)
+        const grid = (options.enable_custom_layout || options.center_primary_column) &&
+            column?.matches("main[class*='--x-main-column-width']") && column.nextElementSibling === sidebar &&
+            column.parentElement.matches("[class~='group/app-frame'] .grid[class*='--x-main-column-width']") ? column.parentElement : null
+        setLayoutGrid(grid, showSidebar)
         if (centered && (centered.element !== column || column.style.getPropertyValue('transform') !== centered.applied)) restoreCenter()
-        if (!column || !options.center_primary_column || window.innerWidth < 1000 || showSidebar) restoreCenter()
+        if (!column || grid || !options.center_primary_column || window.innerWidth < 1000 || showSidebar) restoreCenter()
         else {
             if (!centered) centered = { element: column, original: column.style.getPropertyValue('transform'), priority: column.style.getPropertyPriority('transform'), offset: 0, applied: null }
             // Account for our previous translation instead of clearing it and forcing two layouts.
             const rect = column.getBoundingClientRect()
             const offset = (window.innerWidth - rect.width) / 2 - rect.left + centered.offset
             const applied = `translateX(${offset}px)${centered.original ? ` ${centered.original}` : ''}`
-            if (centered.applied !== applied) column.style.setProperty('transform', applied, 'important')
-            centered.offset = offset
-            centered.applied = applied
+            if (centered.applied === null || centered.offset !== offset) {
+                column.style.setProperty('transform', applied, 'important')
+                centered.offset = offset
+                // CSSOM may round fractional translations. Compare against its serialized value.
+                centered.applied = column.style.getPropertyValue('transform')
+            }
         }
         if (resizeObserver) {
             const elements = [column, column?.parentElement, sidebar].filter(Boolean)
@@ -694,7 +712,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         sidebarTargets.forEach(element => setClass(element, sidebarClass, false))
         bottomBarTargets.forEach(element => element.classList.remove('x-ad-bottom-bar-autohide', 'x-ad-bottom-bar-collapsed'))
         restoreCenter()
-        if (sidebarGrid) setClass(sidebarGrid, 'x-ad-with-sidebar', false)
+        setLayoutGrid(null)
         setClass(document.documentElement, 'x-ad-home-layout', previousHomeClass)
         if (options.hide_top_nav) {
             setClass(document.documentElement, 'x-ad-hide-top-nav', previousTopNavClass)
@@ -2404,7 +2422,7 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261214.3'
+const X_SCRIPT_VERSION = '20261214.4'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
 
 async function loadLayoutDiagnosticsSource() {
