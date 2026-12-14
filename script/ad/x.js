@@ -23,7 +23,7 @@ async function get(params) {
     })
 }
 
-function getXOptions() {
+function getXOptions(argument) {
     const options = {
         block_ads_and_recommendations: true,
         hide_top_nav: true,
@@ -63,10 +63,10 @@ function getXOptions() {
         enable_image_tools: false,
         image_save_method: 'system_share',
     }
-    if (typeof $argument === 'undefined' || !$argument) return options
+    if (!argument) return options
     let supplied
     try {
-        supplied = JSON.parse($argument)
+        supplied = JSON.parse(argument)
     } catch (_) {
         console.log('[x-ad] 参数不是有效 JSON，使用默认设置')
         return options
@@ -87,47 +87,113 @@ function getXOptions() {
 function getXNavigationSelectors() {
     const legacyTopNav = "[data-testid='TopNavBar']"
     const mobileTopNav = "main header.x-page-header-surface > [class~='sm:hidden'][class~='h-[53px]']:not(:has([role='tablist'], input, [role='search']))"
-    const mobileBottomBar = "[class*='--x-bottom-bar-offset'] > nav[class~='row-start-2']"
+    const primaryColumn = ":is([data-testid='primaryColumn'], main[class*='--x-main-column-width'])"
+    const sidebarColumn = ":is([data-testid='sidebarColumn'], main[class*='--x-main-column-width'] + aside)"
+    const mobileControls = "[class*='--x-bottom-bar-offset']"
+    const mobileBottomBar = `${mobileControls} > nav[class~='row-start-2']`
     return {
         legacyTopNav,
+        primaryColumn, sidebarColumn, mobileControls,
         topNav: `${legacyTopNav}, ${mobileTopNav}`,
         mobileBottomBar,
         bottomBar: `[data-testid='BottomBar'], ${mobileBottomBar}`,
     }
 }
 
-// Runs only in the injected browser script. Keep helpers inside this function
-// so serialization does not depend on Stash globals or external page libraries.
-function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomBar } = getXNavigationSelectors()) {
+// Accumulate small movements, resetting when direction reverses. The caller
+// clamps the scroll offset to account for page-end rubber banding.
+function nextScrollState(previous, y) {
+    const delta = y - previous.lastY
+    const direction = Math.sign(delta)
+    const distance = direction && direction !== previous.direction ? delta : previous.distance + delta
+    return {
+        lastY: y,
+        direction: direction || previous.direction,
+        distance: y <= 8 ? 0 : distance,
+        collapsed: y <= 8 ? false : Math.abs(distance) >= 8 ? distance > 0 : previous.collapsed,
+    }
+}
+
+// Serialized into each entrypoint. A single subscription list belongs to the
+// page, independent of the order in which layout and media start or stop.
+function subscribeXRoute(callback) {
+    if (window.__stashXRoutes) return window.__stashXRoutes(callback)
+    const listeners = new Set()
+    const hooks = []
+    function notify(pathChanged) {
+        for (const listener of listeners) {
+            try { listener(pathChanged) } catch (_) { /* Preserve site navigation and the other listeners. */ }
+        }
+    }
+    const pop = () => notify(true)
+    window.addEventListener('popstate', pop)
+    for (const key of ['pushState', 'replaceState']) {
+        const original = window.history[key]
+        if (typeof original !== 'function') continue
+        const wrapper = function (...args) {
+            const before = new URL(window.location.href).pathname
+            const result = original.apply(this, args)
+            notify(new URL(window.location.href).pathname !== before)
+            return result
+        }
+        window.history[key] = wrapper
+        hooks.push(() => { if (window.history[key] === wrapper) window.history[key] = original })
+    }
+    function subscribe(listener) {
+        listeners.add(listener)
+        return () => {
+            if (!listeners.delete(listener) || listeners.size) return
+            window.removeEventListener('popstate', pop)
+            hooks.forEach(restore => restore())
+            if (window.__stashXRoutes === subscribe) delete window.__stashXRoutes
+        }
+    }
+    window.__stashXRoutes = subscribe
+    return subscribe(callback)
+}
+
+// Injected after the body is available. All external helpers travel with the call.
+function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollState }) {
+    const { primaryColumn, sidebarColumn, mobileControls, legacyTopNav, topNav, mobileBottomBar, bottomBar } = navigation
     window.__stashXBlocker?.destroy()
     const hiddenClass = 'x-ad-hidden'
     const sidebarClass = 'x-ad-empty-sidebar'
     const autoHideBottomBar = options.hide_bottom_bar_on_scroll && !options.hide_bottom_bar
     const needsUpdates = Object.entries(options).some(([key, value]) =>
-        !['enable_escape_back', 'enable_double_tap_back', 'enable_layout_diagnostics', 'enable_share_menu_download'].includes(key) && value === true)
+        !['enable_escape_back', 'enable_double_tap_back'].includes(key) && value === true)
     const simpleRules = [
         ['hide_chat_drawer', "[data-testid='chat-drawer-main']"],
         ['hide_nav_grok', "header a[aria-label='Grok'], header a[href='/i/grok']"],
         ['hide_nav_premium', "header a[aria-label='Premium'], header a[href='/i/premium_sign_up']"],
         ['hide_nav_verified_orgs', "header a[aria-label='Verified Orgs'], header a[href='/i/verified-orgs-signup']"],
         ['hide_nav_jobs', "header a[aria-label='Jobs'], header a[href='/jobs']"],
-        ['hide_account_menu', "header button[aria-label='Account menu'], header [data-testid='SideNav_AccountSwitcher_Button']"],
-        ['hide_floating_post_button', "[data-testid='FloatingActionButtonBase']"],
+        ['hide_account_menu', "header button:is([aria-label='Account menu'], [aria-label='账号菜单'], [aria-label='帳號選單']), header [data-testid='SideNav_AccountSwitcher_Button']"],
+        ['hide_floating_post_button', `[data-testid='FloatingActionButtonBase'], ${mobileControls}:has(> nav.row-start-2) > button.row-start-1.size-12:has(> svg)`],
         ['hide_grok_drawer', "[data-testid='GrokDrawer']"],
-        ['hide_grok_actions', "button[aria-label='Grok actions']"],
-        ['hide_translate_button', "button[aria-label='Translate post']"],
+        ['hide_grok_actions', "button[aria-label='Grok actions'], [role='article'] [class~='@container/post'] button:has(svg path[d^='m9.27 15.28 7.98-5.92'])"],
+        ['hide_translate_button', "button[aria-label='Translate post'], [role='article'] button:is([aria-label='翻译帖子'], [aria-label='翻譯貼文'], [aria-label='Translate Tweet'])"],
         ['hide_reply_permissions', "[data-testid='tweetReplyRestrictions'], [data-testid='reply-restrictions']"],
-        ['hide_sidebar_trends', "[data-testid='sidebarColumn'] [data-testid='trend'], [data-testid='sidebarColumn'] [data-testid='trends']"],
-        ['block_ads_and_recommendations', "[data-testid='sidebarColumn'] [data-testid='premium-signup'], [data-testid='sidebarColumn'] [data-testid='super-upsell-UpsellCardRenderProperties']"],
+        ['hide_sidebar_trends', `${sidebarColumn} :is([data-testid='trend'], [data-testid='trends'])`],
+        ['block_ads_and_recommendations', `${sidebarColumn} :is([data-testid='premium-signup'], [data-testid='super-upsell-UpsellCardRenderProperties'])`],
     ].filter(([key]) => options[key])
     const style = document.createElement('style')
     style.id = 'x-ad-blocker-style'
+    // X positions its overlay in fifths even when only two links remain.
+    // Paint the selected link itself so its background shares the hit area.
+    const compactBar = `${mobileBottomBar}:has(> div.${hiddenClass})`
     style.textContent = `
         .${hiddenClass}, .${sidebarClass} { display: none !important; }
         ${simpleRules.map(([, selector]) => `${selector} { display: none !important; }`).join('\n')}
         ${options.hide_top_nav ? `
         html.x-ad-hide-top-nav :is(${topNav}) { display: none !important; }
+        html.x-ad-hide-home-tabs main header.x-page-header-surface:has([role='tablist']):not(:has(input, [role='search'])) { display: none !important; }
         @media (min-width: 1000px) { ${legacyTopNav} { display: none !important; } }
+        ` : ''}
+        ${options.hide_bottom_grok || options.hide_nav_notifications || options.hide_nav_messages ? `
+        ${compactBar} > span[aria-hidden='true'].absolute.inset-1 { display: none !important; }
+        ${compactBar} > div > a[aria-current='page'] {
+            background-color: var(--x-fg-alpha-10, color-mix(in srgb, currentColor 10%, transparent)) !important;
+        }
         ` : ''}
         ${autoHideBottomBar ? `
         .x-ad-bottom-bar-autohide { transition: transform 0.2s ease, opacity 0.2s ease !important; }
@@ -140,6 +206,12 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
         ` : ''}
         ${options.enable_custom_layout ? `
         @media (min-width: 1000px) {
+            [class~='group/app-frame'] { --stash-column-width: ${options.page_width_vw}vw; }
+            html.x-ad-home-layout [class~='group/app-frame'] { --stash-column-width: ${options.home_width_vw}vw; }
+            [class~='group/app-frame'] .grid[class*='--x-main-column-width'] {
+                --x-main-column-width: var(--stash-column-width) !important;
+            }
+            main[class*='--x-main-column-width'] { --x-timeline-max-width: 100% !important; }
             div[data-testid='primaryColumn'] {
                 width: ${options.page_width_vw}vw !important;
                 max-width: 100% !important;
@@ -157,6 +229,8 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
     const scopedLinks = paths => scopes.flatMap(scope => paths.map(path => `${scope} a[href${path}]`)).join(', ')
     const notificationLinks = "a[data-testid='AppTabBar_Notifications_Link'], " + scopedLinks(["='/notifications'", "='/notifications/'"])
     const messageLinks = "a[data-testid='AppTabBar_DirectMessage_Link'], " + scopedLinks(["='/messages'", "='/messages/'", "^='/i/chat'"])
+    const primaryButtons = `${primaryColumn} :is(button, [role='button'])`
+    const modernHomeButtons = "main:has(header.x-page-header-surface [role='tablist']) :is(button, [role='button'])"
     const showPostsPattern = /^(?:Show|显示|顯示)\s*[\d.,]+\s*[KkMm万萬]?\s*(?:posts?|Tweets?|(?:条|個|个|篇|則|则)?\s*(?:帖子|贴子|推文|貼文))$/
     const detailPattern = /^\/[^/]+\/status\/\d+(?:\/|$)/
     const managed = new Map()
@@ -178,9 +252,9 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
     let path = new URL(window.location.href).pathname
     const previousHomeClass = document.documentElement.classList.contains('x-ad-home-layout')
     const previousTopNavClass = document.documentElement.classList.contains('x-ad-hide-top-nav')
+    const previousHomeTabsClass = document.documentElement.classList.contains('x-ad-hide-home-tabs')
     let scrollState = { lastY: currentScrollY(), distance: 0, direction: 0, collapsed: false }
     const listeners = []
-    const historyHooks = []
     let observedLayout = []
     let touch = null
     let firstTap = null
@@ -196,16 +270,23 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
     function backRegion(target) {
         const current = new URL(window.location.href).pathname.replace(/\/$/, '')
         if (destroyed || document.visibilityState === 'hidden' || !/^\/(?:[^/]+\/status|i\/web\/status)\/\d+$/.test(current)) return null
-        if (!(target instanceof Element) || !target.isConnected || !target.closest("[data-testid='primaryColumn']")) return null
+        if (!(target instanceof Element) || !target.isConnected || !target.closest(primaryColumn)) return null
         const editable = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'
-        const excluded = `a, button, ${editable}, [role='button'], [role='link'], [role='menuitem'], [role='slider'], [role='checkbox'], [role='switch'], [role='tab'], img, video, audio, iframe, canvas, [data-testid='tweetPhoto'], [data-testid='videoPlayer'], [data-testid='card.wrapper'], [data-testid='quoteTweet'], [data-stash-layout-diagnostic], [data-stash-x-video]`
+        const excluded = `a, button, ${editable}, [role='button'], [role='link'], [role='menuitem'], [role='slider'], [role='checkbox'], [role='switch'], [role='tab'], [data-slot='embedded-tweet-frame'], [class~='group/slides'], img, video, audio, iframe, canvas, [data-testid='tweetPhoto'], [data-testid='videoPlayer'], [data-testid='card.wrapper'], [data-testid='quoteTweet'], [data-stash-layout-diagnostic], [data-stash-x-video]`
         if (target.closest(excluded) || document.activeElement?.closest(editable) || window.getSelection()?.toString().trim()) return null
         const overlays = document.querySelectorAll('[role="dialog"], [role="menu"], [aria-modal="true"]')
         if (Array.from(overlays).some(element => element.getClientRects().length && window.getComputedStyle(element).visibility !== 'hidden')) return null
-        const article = target.closest('article')
+        const frame = target.closest("[role='article']")
+        const overlay = frame?.querySelector(':scope > a.pointer-events-none[href^="/"]')
+        if (overlay && target.closest('article')?.parentElement?.closest('article')) return null
+        if (overlay && !frame.parentElement?.closest("article, [role='article']")) {
+            const url = new URL(overlay.getAttribute('href'), window.location.href)
+            return url.origin === new URL(window.location.href).origin && url.pathname.replace(/\/$/, '') === current ? frame : null
+        }
+        const article = target.closest("article, [role='article']")
         if (article) {
             const permalink = Array.from(article.querySelectorAll('a[href]')).some(link =>
-                link.closest('article') === article && !link.parentElement.closest("[role='link'], [data-testid='quoteTweet']") && link.querySelector('time') &&
+                link.closest("article, [role='article']") === article && !link.parentElement.closest("[role='link'], [data-testid='quoteTweet']") && link.querySelector('time') &&
                 new URL(link.getAttribute('href'), window.location.href).pathname.replace(/\/$/, '') === current)
             return permalink ? article : null
         }
@@ -276,20 +357,6 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
         return Math.min(y, maxScrollY())
     }
 
-    // A pure direction decision: accumulate small movements, but reset the
-    // distance when direction reverses. Page-end rubber banding is clamped above.
-    function nextScrollState(previous, y) {
-        const delta = y - previous.lastY
-        const direction = Math.sign(delta)
-        const distance = direction && direction !== previous.direction ? delta : previous.distance + delta
-        return {
-            lastY: y,
-            direction: direction || previous.direction,
-            distance: y <= 8 ? 0 : distance,
-            collapsed: y <= 8 ? false : Math.abs(distance) >= 8 ? distance > 0 : previous.collapsed,
-        }
-    }
-
     function notificationBadges(link) {
         const badges = []
         link.querySelectorAll('span, [aria-label]').forEach(element => {
@@ -317,7 +384,7 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
         }
         if (options.hide_bottom_grok && window.innerWidth < 1000) {
             find(root, "nav a[href='/i/grok'], [data-testid='BottomBar'] a[href='/i/grok']").forEach(link => {
-                if (!link.closest('header, article')) hide(link, 'bottom-grok')
+                if (!link.closest('header, article')) hide(link.closest(mobileBottomBar) ? navigationItem(link) : link, 'bottom-grok')
             })
         }
         if (options.hide_bottom_bar) find(root, bottomBar).forEach(bar => hide(bar.matches(mobileBottomBar) ? bar : navigationItem(bar), 'bottom-bar'))
@@ -332,33 +399,43 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
             if (!link.closest('article')) hide(navigationItem(link), 'messages')
         })
         if (options.block_ads_and_recommendations) {
-            find(root, "[data-testid='sidebarColumn'] a[href^='/i/premium_sign_up']").forEach(link => hide(link.closest('aside, section') || link, 'premium'))
-            find(root, "[data-testid='sidebarColumn'] aside").forEach(card => {
+            find(root, `${sidebarColumn} a[href^='/i/premium_sign_up']`).forEach(link => {
+                const card = link.closest('aside, section')
+                hide(card && !card.matches(sidebarColumn) ? card : link, 'premium')
+            })
+            find(root, `${sidebarColumn} aside`).forEach(card => {
                 if (card.querySelector("[data-testid='UserCell']")) hide(card, 'recommendation')
             })
         }
-        if (options.hide_sidebar_trends) find(root, "[data-testid='sidebarColumn'] [data-testid='trend']").forEach(trend => hide(trend.closest('section') || trend, 'trends'))
+        if (options.hide_sidebar_trends) find(root, `${sidebarColumn} [data-testid='trend']`).forEach(trend => hide(trend.closest('section') || trend, 'trends'))
         if (options.hide_reply_permissions && detailPattern.test(path)) {
-            find(root, "[data-testid='primaryColumn'] [aria-live='polite']").forEach(region => {
-                if (!region.closest('article') && ['Who can reply', '谁可以回复', '誰可以回覆'].includes(region.textContent.trim())) hide(region, 'reply-permissions')
+            find(root, `${primaryColumn} [aria-live='polite']`).forEach(region => {
+                if (!region.closest("article, [role='article']") && ['Who can reply', '谁可以回复', '誰可以回覆'].includes(region.textContent.trim())) hide(region, 'reply-permissions')
+            })
+        }
+        if (options.hide_translate_button) {
+            find(root, "[role='article'] article :is(button, [role='button'])").forEach(button => {
+                if (!button.closest("[data-testid='tweetText'], .whitespace-pre-wrap") && ['Translate post', '翻译帖子', '翻譯貼文'].includes(button.textContent.trim())) hide(button, 'translate')
             })
         }
         if (options.hide_show_posts_prompt || options.hide_probable_spam_prompt) {
-            find(root, "[data-testid='primaryColumn'] [role='button'], [data-testid='primaryColumn'] button").forEach(button => {
-                if (button.closest('article')) return
+            const includeModernHome = options.hide_show_posts_prompt && path === '/home'
+            const buttons = includeModernHome ? primaryButtons + ', ' + modernHomeButtons : primaryButtons
+            find(root, buttons).forEach(button => {
+                if (button.closest('article, [role="article"]')) return
                 const text = button.textContent.replace(/\s+/g, ' ').trim()
                 if (options.hide_show_posts_prompt && showPostsPattern.test(text)) {
                     const cell = button.closest("[data-testid='cellInnerDiv']")
                     // A reused cell may contain both a prompt and a tweet: never hide the tweet.
                     hide(cell && !cell.querySelector('article') ? cell : button, 'show-posts')
                 }
-                if (options.hide_probable_spam_prompt && text === 'Show probable spam') hide(button, 'spam')
+                if (options.hide_probable_spam_prompt && ['Show probable spam', '显示可能的垃圾回复', '顯示可能的垃圾回覆'].includes(text) && button.matches(primaryButtons)) hide(button, 'spam')
             })
         }
         if (options.hide_automated_content) {
             // Text in tweetText or an unstructured article is not metadata. Prefer
             // explicit automation labels, with author metadata as a narrow fallback.
-            find(root, "[data-testid='primaryColumn'] [data-testid='automationLabel'], [data-testid='primaryColumn'] [data-testid='automatedLabel'], [data-testid='primaryColumn'] [data-testid='User-Name'] span").forEach(label => {
+            find(root, `${primaryColumn} :is([data-testid='automationLabel'], [data-testid='automatedLabel'], [data-testid='User-Name'] span)`).forEach(label => {
                 if (label.closest("[data-testid='tweetText']") || label.textContent.trim() !== 'Automated') return
                 const article = label.closest('article')
                 if (article && !article.parentElement?.closest('article')) hide(article.closest("[data-testid='cellInnerDiv']") || article, 'automated')
@@ -425,8 +502,8 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
                 setClass(header, hiddenClass, reasons.size > 0)
             })
         }
-        column = document.querySelector("[data-testid='primaryColumn']")
-        sidebar = document.querySelector("[data-testid='sidebarColumn']")
+        column = document.querySelector(primaryColumn)
+        sidebar = document.querySelector(sidebarColumn)
         sidebarTargets.forEach(old => { if (old !== sidebar) { setClass(old, sidebarClass, false); sidebarTargets.delete(old) } })
         // WebKit can report display:none for descendants of our collapsed sidebar.
         // Remove only our hiding class before measuring the site's own content.
@@ -461,11 +538,13 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
 
     function addRoot(element) {
         if (!element?.isConnected) return
-        const boundary = element.closest("[data-testid='cellInnerDiv'], [data-testid='sidebarColumn'], header, nav, [data-testid='BottomBar'], [data-testid='primaryColumn']") || element
+        const boundary = element.closest(`[data-testid='cellInnerDiv'], ${sidebarColumn}, header, nav, [data-testid='BottomBar'], [data-testid='primaryColumn'], [role='article']`) || element.closest("button, [role='button']") || element
         for (const existing of roots) if (existing.contains(boundary)) return
         for (const existing of roots) if (boundary.contains(existing)) roots.delete(existing)
         roots.add(boundary)
     }
+
+    const layoutElements = `header, ${primaryColumn}, ${sidebarColumn}`
 
     function mutations(records) {
         let changed = false
@@ -486,10 +565,10 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
                 added.forEach(addRoot)
                 if (record.type === 'attributes') layoutDirty = true
             } else addRoot(target)
-            if (nodes.some(node => node.nodeType === 1 && (node.matches("header, [data-testid='primaryColumn'], [data-testid='sidebarColumn']") || node.querySelector("header, [data-testid='primaryColumn'], [data-testid='sidebarColumn']")))) layoutDirty = true
+            if (nodes.some(node => node.nodeType === 1 && (node.matches(layoutElements) || node.querySelector(layoutElements)))) layoutDirty = true
             // Timeline text updates do not change horizontal layout. Header/sidebar,
             // structural changes and external styles can change available column space.
-            if (target.closest("header, [data-testid='sidebarColumn']") || target === column || record.type === 'attributes' && ['style', 'class'].includes(record.attributeName) || !column?.isConnected) layoutDirty = true
+            if (target.closest(`header, ${sidebarColumn}`) || target === column || target === column?.parentElement || record.type === 'attributes' && ['style', 'class'].includes(record.attributeName) || !column?.isConnected) layoutDirty = true
         }
         if (changed) schedule()
     }
@@ -522,6 +601,7 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
             const nextPath = new URL(window.location.href).pathname
             if (nextPath !== path) {
                 path = nextPath
+                syncTopNavPolicy()
                 fullUpdate = layoutDirty = barsDirty = true
                 scrollState = { lastY: currentScrollY(), distance: 0, direction: 0, collapsed: false }
             }
@@ -557,7 +637,10 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
     }
 
     function syncTopNavPolicy() {
-        if (options.hide_top_nav) setClass(document.documentElement, 'x-ad-hide-top-nav', !new URL(window.location.href).pathname.startsWith('/explore'))
+        if (!options.hide_top_nav) return
+        const route = new URL(window.location.href).pathname
+        setClass(document.documentElement, 'x-ad-hide-top-nav', !route.startsWith('/explore'))
+        setClass(document.documentElement, 'x-ad-hide-home-tabs', route === '/' || route === '/home' || route === '/home/')
     }
 
     function refresh() {
@@ -597,13 +680,15 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
         observer?.disconnect()
         resizeObserver?.disconnect()
         listeners.forEach(remove => remove())
-        historyHooks.forEach(([key, original, wrapper]) => { if (window.history[key] === wrapper) window.history[key] = original })
         managed.forEach((_, element) => setClass(element, hiddenClass, false))
         sidebarTargets.forEach(element => setClass(element, sidebarClass, false))
         bottomBarTargets.forEach(element => element.classList.remove('x-ad-bottom-bar-autohide', 'x-ad-bottom-bar-collapsed'))
         restoreCenter()
         setClass(document.documentElement, 'x-ad-home-layout', previousHomeClass)
-        if (options.hide_top_nav) setClass(document.documentElement, 'x-ad-hide-top-nav', previousTopNavClass)
+        if (options.hide_top_nav) {
+            setClass(document.documentElement, 'x-ad-hide-top-nav', previousTopNavClass)
+            setClass(document.documentElement, 'x-ad-hide-home-tabs', previousHomeTabsClass)
+        }
         style.remove()
         managed.clear()
         sidebarTargets.clear()
@@ -674,54 +759,610 @@ function removeAdsCode(options, { legacyTopNav, topNav, mobileBottomBar, bottomB
         })
     }
     if (needsUpdates || options.enable_double_tap_back) {
-        listen(window, 'popstate', () => { resetTaps(); if (needsUpdates) refresh() })
-        for (const key of ['pushState', 'replaceState']) {
-            const original = window.history[key]
-            if (typeof original !== 'function') continue
-            const wrapper = function (...args) {
-                const previousPath = new URL(window.location.href).pathname
-                const result = original.apply(this, args)
-                resetTaps()
-                if (needsUpdates && new URL(window.location.href).pathname !== previousPath) refresh()
-                return result
-            }
-            window.history[key] = wrapper
-            historyHooks.push([key, original, wrapper])
-        }
+        listeners.push(subscribeXRoute(pathChanged => {
+            resetTaps()
+            if (needsUpdates && pathChanged) refresh()
+        }))
     }
 }
 
-// Injected in <head> before X starts requests; no Stash globals or page internals.
-function startVideoTools(options) {
-    window.__stashXVideos?.destroy()
-    const marker = '[data-stash-x-video]'
-    const playerSelector = 'video, [data-testid="videoPlayer"], [data-testid="previewInterstitial"]'
-    const quoteSelector = '[data-testid="quoteTweet"], [data-slot="embedded-tweet-frame"]'
+// Media metadata from HTML, API responses and visible photos shares a single
+// write path. An active panel or download must survive a long timeline.
+function createXMediaStore(imagesEnabled, protectedPost, onChange) {
     const posts = new Map()
-    const entries = new Map()
     const imagePosts = new Map()
-    const imageEntries = new Map()
-    let imagePanel = null
     const scripts = new WeakMap()
-    const cleanups = []
-    const controllers = new Set()
-    const objectURLs = new Set()
-    const timers = new Set()
-    const shareDownloads = new Map()
-    let downloadNotice = null
-    let savePrompt = null
+    const limit = 200
+
+    function remember(cache, record) {
+        const { post, id } = record
+        if (JSON.stringify(cache.get(post)?.get(id)) === JSON.stringify(record)) return false
+        if (!cache.has(post)) {
+            if (cache.size >= limit) {
+                for (const oldest of cache.keys()) {
+                    if (protectedPost(oldest)) continue
+                    cache.delete(oldest)
+                    break
+                }
+                if (cache.size >= limit) return false
+            }
+            cache.set(post, new Map())
+        }
+        cache.get(post).set(id, record)
+        return true
+    }
+
+    function postId(url) {
+        if (typeof url !== 'string') return null
+        try {
+            const parsed = new URL(url, location.href)
+            return /^(?:(?:www|m|mobile)\.)?(?:x|twitter)\.com$/.test(parsed.hostname) || parsed.origin === location.origin
+                ? parsed.pathname.match(/\/(?:[^/]+\/status|i\/web\/status)\/(\d+)(?:\/|$)/)?.[1] || null : null
+        } catch (_) { return null }
+    }
+
+    function mediaURL(url) {
+        try {
+            const parsed = new URL(url)
+            return parsed.protocol === 'https:' && parsed.hostname === 'video.twimg.com' ? parsed.href : null
+        } catch (_) { return null }
+    }
+
+    function imageURL(url, size = 'orig') {
+        try {
+            const parsed = new URL(url)
+            const match = parsed.pathname.match(/^\/media\/([\w-]+)(?:\.(jpe?g|png|webp|gif))?$/i)
+            const format = (match?.[2] || parsed.searchParams.get('format') || '').toLowerCase().replace('jpeg', 'jpg')
+            if (parsed.protocol !== 'https:' || parsed.hostname !== 'pbs.twimg.com' || !match || !['jpg', 'png', 'webp', 'gif'].includes(format)) return null
+            return `https://pbs.twimg.com/media/${match[1]}?format=${format}&name=${size}`
+        } catch (_) { return null }
+    }
+
+    function rememberImage(owner, value, position, source) {
+        const url = imageURL(value.media_url_https)
+        if (!url) return false
+        const key = new URL(url).pathname
+        const previous = imagePosts.get(owner)?.get(key)
+        if (previous && source === '页面图片' && previous.source !== source) return false
+        const index = Number(value.expanded_url?.match(/\/photo\/(\d+)/)?.[1]) || position + 1
+        const record = { id: key, post: owner, url, preview: imageURL(url, 'small'), index, width: value.original_info?.width || 0, height: value.original_info?.height || 0, source }
+        return remember(imagePosts, record)
+    }
+
+    function rememberVideo(owner, value, source) {
+        const variants = value.video_info.variants.map(variant => ({
+            url: mediaURL(variant.url), type: variant.content_type, bitrate: Number(variant.bitrate) || 0,
+        })).filter(variant => variant.url && ['video/mp4', 'application/x-mpegURL'].includes(variant.type))
+        const mp4 = variants.filter(variant => variant.type === 'video/mp4').sort((a, b) => b.bitrate - a.bitrate)
+        const variantId = variants.map(variant => new URL(variant.url).pathname.match(/^\/(?:amplify_video|ext_tw_video)\/(\d+)\//)?.[1]).find(Boolean)
+        const key = String(value.id_str || value.media_key || variantId || value.media_url_https || mp4[0]?.url || '')
+        if (!variants.length || !key) return false
+        const previous = posts.get(owner)?.get(key)
+        const sourcePostId = postId(value.expanded_url) || (typeof value.source_status_id_str === 'string' && /^\d+$/.test(value.source_status_id_str) ? value.source_status_id_str : previous?.sourcePostId || null)
+        const record = { id: key, post: owner, sourcePostId, poster: value.media_url_https || previous?.poster || '', duration: value.video_info.duration_millis || 0, allowDownload: value.allow_download_status?.allow_download ?? value.additional_media_info?.downloadable ?? null, mp4, hls: variants.find(variant => variant.type === 'application/x-mpegURL')?.url || null, source }
+        return remember(posts, record)
+    }
+
+    function ingest(data, source) {
+        const stack = [[data, null]]
+        const seen = new WeakSet()
+        const changed = new Set()
+        let budget = 50000
+        while (stack.length && budget-- > 0) {
+            const [value, inherited, position = 0] = stack.pop()
+            if (!value || typeof value !== 'object' || seen.has(value)) continue
+            seen.add(value)
+            if (Array.isArray(value)) {
+                for (let index = value.length - 1; index >= 0; index--) stack.push([value[index], inherited, index])
+                continue
+            }
+            const tweet = value.__typename === 'Tweet' || value.media_entities2 || value.extended_entities || value.mediaDetails || value.legacy
+            const candidate = value.rest_id || value.id_str || value.legacy?.id_str
+            const id = tweet && typeof candidate === 'string' && /^\d+$/.test(candidate) ? candidate : inherited
+            const bindings = value.binding_values
+            const card = Array.isArray(bindings) ? bindings.find(binding => binding?.key === 'unified_card')?.value : bindings?.unified_card
+            if (id && typeof card?.string_value === 'string' && card.string_value.length <= 1024 * 1024) {
+                try {
+                    const decoded = JSON.parse(card.string_value)
+                    // Only ingest media; card destinations are external website links.
+                    if (decoded?.media_entities && typeof decoded.media_entities === 'object') stack.push([decoded.media_entities, id])
+                } catch (_) { /* Malformed cards must not prevent other tweet media from loading. */ }
+            }
+            // Embedded media keeps its original permalink; the enclosing tweet owns this display.
+            const owner = id || postId(value.expanded_url) || (typeof value.source_status_id_str === 'string' ? value.source_status_id_str : null)
+            if (imagesEnabled && owner && value.type === 'photo' && rememberImage(owner, value, position, source)) changed.add(owner)
+            if (owner && Array.isArray(value.video_info?.variants) && ['video', 'animated_gif'].includes(value.type) && rememberVideo(owner, value, source)) changed.add(owner)
+            for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push([child, id])
+        }
+        if (changed.size) onChange(changed)
+    }
+
+    function readScript(script) {
+        if (script.matches('[data-stash-x-video], [data-stash-x-layout], [data-layout-config]')) return
+        const text = script.textContent || ''
+        if ((!text.includes('video_info') && !(imagesEnabled && text.includes('media_url_https'))) || scripts.get(script) === text || text.length > 4 * 1024 * 1024) return
+        scripts.set(script, text)
+        try { ingest(JSON.parse(text), '页面数据'); return } catch (_) { /* Serialized hydration may wrap JSON in JavaScript. */ }
+        const first = text.indexOf('{'), last = text.lastIndexOf('}')
+        try { ingest(JSON.parse(text.slice(first, last + 1)), '页面数据'); return } catch (_) { /* Read string literals without executing page code. */ }
+        for (const match of text.matchAll(/"(?:[^"\\]|\\.)*"/g)) {
+            if (!match[0].includes('video_info') && !(imagesEnabled && match[0].includes('media_url_https'))) continue
+            try {
+                const decoded = JSON.parse(match[0])
+                if (typeof decoded === 'string' && decoded.trim().startsWith('{')) ingest(JSON.parse(decoded), '页面数据')
+            } catch (_) { /* An unrelated string is not a JSON payload. */ }
+        }
+    }
+
+    return { posts, imagePosts, postId, imageURL, rememberImage, ingest, readScript }
+}
+
+// Observe only X API responses. Leave subsequent site wrappers in place.
+function observeXMediaResponses(ingest) {
     const originalFetch = window.fetch
     const originalOpen = XMLHttpRequest.prototype.open
     const originalSend = XMLHttpRequest.prototype.send
     const xhrURLs = new WeakMap()
+    const pending = new Set()
+    let destroyed = false
+
+    function apiRequest(url) {
+        try {
+            const parsed = new URL(url, location.href)
+            if (parsed.origin === 'https://api.x.com') return parsed.pathname.startsWith('/graphql/')
+            return parsed.origin === location.origin && /^\/i\/api\/(?:graphql|2)\//.test(parsed.pathname)
+        } catch (_) { return false }
+    }
+
+    const wrappedFetch = function (...args) {
+        const result = originalFetch.apply(this, args)
+        const url = typeof args[0] === 'string' || args[0] instanceof URL ? String(args[0]) : args[0]?.url
+        if (!destroyed && apiRequest(url)) result.then(response => {
+            if (destroyed || !response.ok) return
+            response.clone().json().then(data => { if (!destroyed) ingest(data, '接口响应') }).catch(() => {})
+        }).catch(() => {})
+        return result
+    }
+    const wrappedOpen = function (method, url, ...args) {
+        const result = originalOpen.call(this, method, url, ...args)
+        xhrURLs.set(this, url)
+        return result
+    }
+    const wrappedSend = function (...args) {
+        if (destroyed || !apiRequest(xhrURLs.get(this))) return originalSend.apply(this, args)
+        const loaded = () => {
+            pending.delete(remove)
+            if (destroyed || this.status < 200 || this.status >= 300) return
+            try { ingest(this.responseType === 'json' ? this.response : JSON.parse(this.responseText), '接口响应') } catch (_) { /* Non-JSON or aborted response. */ }
+        }
+        const remove = () => this.removeEventListener('loadend', loaded)
+        this.addEventListener('loadend', loaded, { once: true })
+        pending.add(remove)
+        try { return originalSend.apply(this, args) } catch (error) { remove(); pending.delete(remove); throw error }
+    }
+    window.fetch = wrappedFetch
+    XMLHttpRequest.prototype.open = wrappedOpen
+    XMLHttpRequest.prototype.send = wrappedSend
+
+    return () => {
+        destroyed = true
+        pending.forEach(remove => remove())
+        pending.clear()
+        if (window.fetch === wrappedFetch) window.fetch = originalFetch
+        if (XMLHttpRequest.prototype.open === wrappedOpen) XMLHttpRequest.prototype.open = originalOpen
+        if (XMLHttpRequest.prototype.send === wrappedSend) XMLHttpRequest.prototype.send = originalSend
+    }
+}
+
+// Resolve the displaying post separately from the original media permalink.
+function createXMediaContext(posts, postId) {
+    const playerSelector = 'video, [data-testid="videoPlayer"], [data-testid="previewInterstitial"]'
+    const quoteSelector = '[data-testid="quoteTweet"], [data-slot="embedded-tweet-frame"]'
+    // iPhone X can render only a poster and play button until playback starts.
+    // Require the play control so unrelated interstitials are not treated as video.
+    function players(scope) {
+        return Array.from(scope.querySelectorAll(playerSelector)).filter(player =>
+            !player.matches('[data-testid="previewInterstitial"]') || player.querySelector('[data-testid="playButton"]'))
+    }
+
+    function mediaPermalink(url) {
+        try { return /\/(?:video|photo)\/\d+(?:\/|$)/.test(new URL(url, location.href).pathname) } catch (_) { return false }
+    }
+
+    function posterKey(url) {
+        try {
+            const parsed = new URL(url)
+            return parsed.hostname === 'pbs.twimg.com' && /^\/(?:amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\//.test(parsed.pathname) ? parsed.pathname.replace(/\.(?:jpe?g|png|webp)$/i, '') : null
+        } catch (_) { return null }
+    }
+
+    function identifyContext(scope) {
+        if (scope.matches('article[role="none"]')) {
+            const overlay = scope.parentElement?.querySelector(':scope[role="article"] > a.pointer-events-none[href]')
+            const id = postId(overlay?.href)
+            if (id) return { id, method: 'permalink' }
+        }
+        // Quote frames keep their display permalink here even when a nested
+        // article also links to the original source of a reused video.
+        for (const attribute of ['data-href', 'href']) {
+            const url = scope.getAttribute(attribute)
+            const id = postId(url)
+            if (id) return { id, method: mediaPermalink(url) ? 'media-permalink' : attribute }
+        }
+        const links = Array.from(scope.querySelectorAll('a[href]')).filter(link => {
+            const quote = link.parentElement.closest(`${quoteSelector}, [role="link"]`)
+            return (!quote || quote === scope || !scope.contains(quote)) && (scope.tagName !== 'ARTICLE' || link.closest('article') === scope)
+        })
+        const permalinks = links.filter(link => !mediaPermalink(link.href))
+        for (const link of permalinks.filter(link => link.querySelector('time'))) {
+            const id = postId(link.href)
+            if (id) return { id, method: 'timestamp' }
+        }
+        // A media permalink can name a third-party source. It must not take
+        // precedence over the quote's own ordinary (span-based) timestamp link.
+        const candidates = new Set(permalinks.map(link => postId(link.href)).filter(Boolean))
+        if (candidates.size === 1) return { id: candidates.values().next().value, method: 'permalink' }
+        if (candidates.size > 1) {
+            // New SSR can give both the display post and its media source
+            // ordinary links. Require a matching poster AND a reuse relation
+            // to another candidate. A cached source with the same poster alone
+            // cannot establish which post is displaying it.
+            const posters = new Set()
+            for (const player of players(scope)) {
+                const quote = player.closest(quoteSelector)
+                if ((quote && quote !== scope && scope.contains(quote)) || (scope.tagName === 'ARTICLE' && player.closest('article') !== scope)) continue
+                const nodes = player.tagName === 'VIDEO' ? [player] : player.querySelectorAll('video[poster], img')
+                for (const node of nodes) {
+                    const key = posterKey(node.getAttribute('poster') || node.currentSrc || node.src)
+                    if (key) posters.add(key)
+                }
+            }
+            const matches = Array.from(candidates).filter(id => Array.from(posts.get(id)?.values() || []).some(record =>
+                posters.has(posterKey(record.poster)) && record.sourcePostId !== id && candidates.has(record.sourcePostId)))
+            return matches.length === 1 ? { id: matches[0], method: 'media-match' } : null
+        }
+        const media = new Set(links.map(link => postId(link.href)).filter(Boolean))
+        return media.size === 1 ? { id: media.values().next().value, method: 'media-permalink' } : null
+    }
+
+    function identify(scope) { return identifyContext(scope)?.id || null }
+
+    function resolveMediaContext(node) {
+        const quote = node.closest(quoteSelector)
+        if (quote) {
+            const identity = identifyContext(quote)
+            // An unidentified quote is not the outer article's own media.
+            return identity && identity.method !== 'media-permalink' ? { scope: quote, ...identity } : null
+        }
+        const article = node.closest('article')
+        const frame = article?.parentElement?.closest('[role="link"]')
+        const boundary = frame || article
+        const scopes = []
+        for (let scope = node; scope; scope = scope.parentElement) {
+            if (scope.matches('[role="link"]')) scopes.unshift(scope)
+            if (scope === boundary) break
+        }
+        let media = null
+        // Legacy unmarked quote frames can contain extra role=link wrappers,
+        // or wrap the nearest article. Prefer the enclosing display frame.
+        for (const scope of scopes) {
+            const identity = identifyContext(scope)
+            if (!identity) {
+                const candidates = new Set(Array.from(scope.querySelectorAll('a[href]')).filter(link => !mediaPermalink(link.href)).map(link => postId(link.href)).filter(Boolean))
+                if (candidates.size > 1) return null
+                continue
+            }
+            const context = { scope, ...identity }
+            if (identity.method !== 'media-permalink') return context
+            media = context
+        }
+        // A frame wrapping a nested article is still a quote boundary, even
+        // when none of its links establish the display owner.
+        if (frame) return null
+        const identity = article && identifyContext(article)
+        return identity ? { scope: article, ...identity } : media
+    }
+
+    return { playerSelector, quoteSelector, players, identify, resolveMediaContext }
+}
+
+// Gather changes by outer post so quoted media stays in its own scope, while
+// an updated overlay permalink also invalidates the article below it.
+function watchXMedia({ marker, quoteSelector, mediaSelector, postId, readScript, update, menuPending }) {
+    const postSelector = `article, [role="article"], ${quoteSelector}, [role="link"]`
+    const dirty = new Set()
+    const owners = new Map()
+    let full = false
+    let frame = null
+    let stopped = false
+
+    function postRoot(node) {
+        let root = node.closest(postSelector)
+        while (root) {
+            const outer = root.parentElement?.closest(postSelector)
+            if (!outer) break
+            root = outer
+        }
+        return root
+    }
+
+    function mark(node) {
+        const root = postRoot(node)
+        if (root) dirty.add(root)
+        return root
+    }
+
+    // Include ambiguous candidates. Later API data can establish the owner of
+    // a reused video even when the DOM and the poster haven't changed.
+    function index(root) {
+        if (!root.isConnected || postRoot(root) !== root || !root.querySelector(mediaSelector)) {
+            owners.delete(root)
+            return
+        }
+        const ids = new Set()
+        for (const node of [root, ...root.querySelectorAll('a[href], [data-href]')]) {
+            for (const key of ['href', 'data-href']) {
+                const id = postId(node.getAttribute(key))
+                if (id) ids.add(id)
+            }
+        }
+        owners.set(root, ids)
+    }
+
+    function flush() {
+        frame = null
+        if (stopped || !document.body || document.visibilityState === 'hidden') return
+        observer.disconnect()
+        try {
+            if (full) {
+                owners.clear()
+                dirty.clear()
+                if (mediaSelector) document.querySelectorAll(mediaSelector).forEach(mark)
+            }
+            for (const root of owners.keys()) if (!root.isConnected) owners.delete(root)
+            for (const root of dirty) index(root)
+            update(dirty, full)
+        } finally {
+            dirty.clear()
+            full = false
+            observe()
+        }
+    }
+
+    function schedule() {
+        if (!stopped && frame === null && document.visibilityState !== 'hidden') frame = requestAnimationFrame(flush)
+    }
+
+    function refresh() {
+        full = true
+        schedule()
+    }
+
+    function invalidate(ids) {
+        for (const [root, candidates] of owners) {
+            for (const id of candidates) {
+                if (ids.has(id)) { dirty.add(root); break }
+            }
+        }
+        if (dirty.size || menuPending()) schedule()
+    }
+
+    const observer = new MutationObserver(records => {
+        let removed = false
+        for (const record of records) {
+            const target = record.target
+            if (target.matches('script')) { readScript(target); continue }
+            if (target.closest(`style, ${marker}`)) continue
+            let structure = record.type === 'attributes'
+            for (const node of record.addedNodes) {
+                if (node.nodeType !== 1 || node.matches(`style, ${marker}`)) continue
+                if (node.matches('script')) { readScript(node); continue }
+                node.querySelectorAll('script').forEach(readScript)
+                structure = true
+                if (!mediaSelector || full || mark(node)) continue
+                node.querySelectorAll(mediaSelector).forEach(mark)
+            }
+            for (const node of record.removedNodes) {
+                if (node.nodeType === 1 && !node.matches('script, style')) removed = structure = true
+            }
+            if (mediaSelector && !full && structure) {
+                if (owners.has(target)) dirty.add(target)
+                mark(target)
+            }
+        }
+        if (dirty.size || removed || menuPending()) schedule()
+    })
+    function observe() {
+        observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
+            attributeFilter: ['href', 'data-href', 'data-slot', 'role', 'src', 'poster', 'data-testid'] })
+    }
+    observe()
+    return {
+        schedule, refresh, invalidate,
+        destroy() {
+            stopped = true
+            observer.disconnect()
+            if (frame !== null) cancelAnimationFrame(frame)
+            dirty.clear()
+            owners.clear()
+        },
+    }
+}
+
+// File preparation and sharing have a separate lifetime from DOM entries.
+// A share-menu download may outlive the menu that started it.
+function createXMediaSaver({ originalFetch, element, shadowHost, iconButton }) {
     const maxBytes = 64 * 1024 * 1024
+    const controllers = new Set()
+    const objectURLs = new Set()
+    const timers = new Set()
+    let downloadNotice = null
+    let savePrompt = null
+    let destroyed = false
+
+    async function fetchMediaBlob(url, controller, types, limit = maxBytes, kind = '视频') {
+        controllers.add(controller)
+        const timeout = setTimeout(() => controller.abort(), 60000)
+        try {
+            const response = await originalFetch.call(window, url, { credentials: 'omit', signal: controller.signal })
+            const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+            if (!response.ok || !types.includes(type)) throw new Error('Invalid media response')
+            if (Number(response.headers.get('content-length')) > limit) { await response.body?.cancel(); throw new Error(`${kind}较大，准备文件总量不能超过 64 MB。`) }
+            const chunks = []
+            let size = 0
+            const reader = response.body.getReader()
+            for (;;) {
+                const { done, value } = await reader.read()
+                if (done) break
+                size += value.byteLength
+                if (size > limit) { await reader.cancel(); throw new Error(`${kind}较大，准备文件总量不能超过 64 MB。`) }
+                chunks.push(value)
+            }
+            return new Blob(chunks, { type })
+        } finally {
+            clearTimeout(timeout)
+            controllers.delete(controller)
+        }
+    }
+
+    function saveBlob(blob, filename, mount = document.body) {
+        const blobURL = URL.createObjectURL(blob)
+        objectURLs.add(blobURL)
+        const link = element('a')
+        link.setAttribute('data-stash-x-video', 'download')
+        link.href = blobURL
+        link.download = filename
+        link.addEventListener('click', event => event.stopPropagation())
+        mount.appendChild(link)
+        link.click()
+        link.remove()
+        const timer = setTimeout(() => { URL.revokeObjectURL(blobURL); objectURLs.delete(blobURL); timers.delete(timer) }, 60000)
+        timers.add(timer)
+    }
+
+    function reportDownloadError(message) {
+        downloadNotice?.remove()
+        const { host, root } = shadowHost()
+        const status = element('p', message)
+        status.setAttribute('role', 'status')
+        status.style.cssText = 'margin:0;padding:10px 14px;border-radius:4px;background:light-dark(#0f1419,#eff3f4);color:light-dark(#fff,#0f1419)'
+        host.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);z-index:2147483647;pointer-events:none'
+        root.appendChild(status)
+        document.body.appendChild(host)
+        downloadNotice = host
+        const timer = setTimeout(() => { host.remove(); timers.delete(timer) }, 6000)
+        timers.add(timer)
+    }
+
+    function clearSavePrompt() {
+        if (savePrompt?.owner?.footer) savePrompt.owner.save.hidden = false
+        savePrompt?.host.remove()
+        savePrompt = null
+    }
+
+    function offerSystemShare(files, owner = null, kind = '视频') {
+        const mount = owner?.dialog || document.body
+        clearSavePrompt()
+        const { host, root } = shadowHost()
+        host.setAttribute('data-stash-x-video', 'save-prompt')
+        const inline = mount !== document.body
+        host.style.cssText = inline ? 'display:block;margin:0 16px 16px' : 'position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:440px;max-width:calc(100% - 24px);z-index:2147483647'
+        const surface = element('section')
+        surface.setAttribute('aria-label', `${kind}保存`)
+        surface.style.cssText = 'padding:12px;background:light-dark(#fff,#15202b);border:1px solid light-dark(#cfd9de,#536471);border-radius:6px'
+        const status = element('p')
+        status.className = 'status'
+        status.setAttribute('role', 'status')
+        const actions = element('div')
+        actions.className = 'actions'
+        actions.style.marginTop = '8px'
+        const share = iconButton('share', '系统分享')
+        const download = iconButton('download', '浏览器下载')
+        const dismiss = iconButton('close', '关闭保存提示')
+        dismiss.className = 'icon'
+        dismiss.querySelector('span').hidden = true
+        let supported = false
+        try { supported = typeof navigator.share === 'function' && navigator.canShare?.({ files }) === true } catch (_) { /* Unsupported file sharing keeps the browser download available. */ }
+        share.hidden = !supported
+        status.textContent = supported ? `${kind}已准备好。` : `此浏览器不支持分享这些${kind}，可使用浏览器下载。`
+        actions.append(share, download, dismiss)
+        surface.append(status, actions)
+        root.appendChild(surface)
+        root.addEventListener('click', event => event.stopPropagation())
+        root.addEventListener('keydown', event => {
+            if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); clearSavePrompt() }
+        })
+        if (owner?.footer) {
+            host.style.cssText = 'display:block'
+            owner.save.hidden = true
+            owner.footer.appendChild(host)
+        } else mount.appendChild(host)
+        const current = { host, owner }
+        savePrompt = current
+        const notify = message => {
+            if (owner?.dialog.open) owner.status.textContent = message
+            else reportDownloadError(message)
+        }
+        dismiss.onclick = clearSavePrompt
+        download.onclick = () => {
+            for (const file of files) saveBlob(file, file.name, mount)
+            clearSavePrompt()
+            notify('已请求浏览器下载。')
+        }
+        share.onclick = async () => {
+            if (share.disabled || destroyed || savePrompt !== current) return
+            share.disabled = download.disabled = dismiss.disabled = true
+            try {
+                // Call before any await: iOS requires a fresh user activation.
+                await navigator.share({ files })
+                if (destroyed || savePrompt !== current) return
+                clearSavePrompt()
+                notify('已交给系统分享。')
+            } catch (error) {
+                if (destroyed || savePrompt !== current) return
+                status.textContent = error.name === 'AbortError' ? '已取消分享。' : '系统分享未能打开，可重试或使用浏览器下载。'
+            } finally {
+                share.disabled = download.disabled = dismiss.disabled = false
+            }
+        }
+        if (supported && navigator.userActivation?.isActive) share.onclick()
+    }
+
+    return {
+        maxBytes, fetchMediaBlob, saveBlob, offerSystemShare, reportDownloadError, clearSavePrompt,
+        hasPrompt: owner => !!savePrompt && (!owner || savePrompt.owner === owner),
+        clearNotice: () => downloadNotice?.remove(),
+        destroy() {
+            destroyed = true
+            controllers.forEach(controller => controller.abort())
+            downloadNotice?.remove()
+            clearSavePrompt()
+            timers.forEach(timer => clearTimeout(timer))
+            objectURLs.forEach(url => URL.revokeObjectURL(url))
+            objectURLs.clear()
+            timers.clear()
+        },
+    }
+}
+
+// Injected in <head> before X starts requests; no Stash globals or page internals.
+function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeXMediaResponses, createXMediaContext, watchXMedia, createXMediaSaver }) {
+    window.__stashXVideos?.destroy()
+    const marker = '[data-stash-x-video]'
+    const entries = new Map()
+    const imageEntries = new Map()
+    let imagePanel = null
+    const cleanups = []
+    const controllers = new Set()
+    const timers = new Set()
+    const shareDownloads = new Map()
+    const originalFetch = window.fetch
     const standalone = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches
     // iPadOS can use a desktop Mac identity. Restrict Safari handoff to iOS
     // web apps so desktop browsers keep their normal external-link handling.
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1
     const openInSafari = standalone && ios
     let destroyed = false
-    let frame = null
     let panel = null
     let route = location.pathname
     let focusBefore = null
@@ -735,12 +1376,16 @@ function startVideoTools(options) {
     let shareRow = null
     const shareDiagnostics = { enabled: options.enable_share_menu_download, trigger: false, menu: false, action: null }
 
-    // iPhone X can render only a poster and play button until playback starts.
-    // Require the play control so unrelated interstitials are not treated as video.
-    function players(scope) {
-        return Array.from(scope.querySelectorAll(playerSelector)).filter(player =>
-            !player.matches('[data-testid="previewInterstitial"]') || player.querySelector('[data-testid="playButton"]'))
-    }
+    const { posts, imagePosts, postId, imageURL, rememberImage, ingest, readScript } = createXMediaStore(
+        options.enable_image_tools,
+        id => id === activePost || id === imagePanel?.post || id === shareContext?.id || shareDownloads.has(id),
+        changed => {
+            updates.invalidate(changed)
+            if (panel?.dialog.open && changed.has(activePost) && panel.media.options.length !== posts.get(activePost)?.size) renderMedia()
+            if (imagePanel?.dialog.open && changed.has(imagePanel.post)) renderImages()
+        },
+    )
+    const { playerSelector, quoteSelector, players, identify, resolveMediaContext } = createXMediaContext(posts, postId)
 
     /* Lucide v0.468.0 (ISC), Copyright (c) Lucide Contributors.
      * Permission to use, copy, modify, and/or distribute this software for any
@@ -832,164 +1477,6 @@ function startVideoTools(options) {
         return { host, root }
     }
 
-    function postId(url) {
-        if (typeof url !== 'string') return null
-        try {
-            const parsed = new URL(url, location.href)
-            return /^(?:(?:www|m|mobile)\.)?(?:x|twitter)\.com$/.test(parsed.hostname) || parsed.origin === location.origin
-                ? parsed.pathname.match(/\/(?:[^/]+\/status|i\/web\/status)\/(\d+)(?:\/|$)/)?.[1] || null : null
-        } catch (_) { return null }
-    }
-
-    function mediaURL(url) {
-        try {
-            const parsed = new URL(url)
-            return parsed.protocol === 'https:' && parsed.hostname === 'video.twimg.com' ? parsed.href : null
-        } catch (_) { return null }
-    }
-
-    function imageURL(url, size = 'orig') {
-        try {
-            const parsed = new URL(url)
-            const match = parsed.pathname.match(/^\/media\/([\w-]+)(?:\.(jpe?g|png|webp|gif))?$/i)
-            const format = (match?.[2] || parsed.searchParams.get('format') || '').toLowerCase().replace('jpeg', 'jpg')
-            if (parsed.protocol !== 'https:' || parsed.hostname !== 'pbs.twimg.com' || !match || !['jpg', 'png', 'webp', 'gif'].includes(format)) return null
-            return `https://pbs.twimg.com/media/${match[1]}?format=${format}&name=${size}`
-        } catch (_) { return null }
-    }
-
-    function rememberImage(owner, value, position, source) {
-        const url = imageURL(value.media_url_https)
-        if (!url) return false
-        const key = new URL(url).pathname
-        const previous = imagePosts.get(owner)?.get(key)
-        if (previous && source === '页面图片' && previous.source !== source) return false
-        const index = Number(value.expanded_url?.match(/\/photo\/(\d+)/)?.[1]) || position + 1
-        const record = { id: key, post: owner, url, preview: imageURL(url, 'small'), index, width: value.original_info?.width || 0, height: value.original_info?.height || 0, source }
-        if (JSON.stringify(previous) === JSON.stringify(record)) return false
-        if (!imagePosts.has(owner)) imagePosts.set(owner, new Map())
-        imagePosts.get(owner).set(key, record)
-        return true
-    }
-
-    function ingest(data, source) {
-        const stack = [[data, null]]
-        const seen = new WeakSet()
-        let changed = false
-        let budget = 50000
-        while (stack.length && budget-- > 0) {
-            const [value, inherited, position = 0] = stack.pop()
-            if (!value || typeof value !== 'object' || seen.has(value)) continue
-            seen.add(value)
-            if (Array.isArray(value)) {
-                for (let index = value.length - 1; index >= 0; index--) stack.push([value[index], inherited, index])
-                continue
-            }
-            const tweet = value.__typename === 'Tweet' || value.media_entities2 || value.extended_entities || value.mediaDetails || value.legacy
-            const candidate = value.rest_id || value.id_str || value.legacy?.id_str
-            const id = tweet && typeof candidate === 'string' && /^\d+$/.test(candidate) ? candidate : inherited
-            const bindings = value.binding_values
-            const card = Array.isArray(bindings) ? bindings.find(binding => binding?.key === 'unified_card')?.value : bindings?.unified_card
-            if (id && typeof card?.string_value === 'string' && card.string_value.length <= 1024 * 1024) {
-                try {
-                    const decoded = JSON.parse(card.string_value)
-                    // Only ingest media; card destinations are external website links.
-                    if (decoded?.media_entities && typeof decoded.media_entities === 'object') stack.push([decoded.media_entities, id])
-                } catch (_) { /* Malformed cards must not prevent other tweet media from loading. */ }
-            }
-            // Embedded media keeps its original permalink; the enclosing tweet owns this display.
-            const owner = id || postId(value.expanded_url) || (typeof value.source_status_id_str === 'string' ? value.source_status_id_str : null)
-            if (options.enable_image_tools && owner && value.type === 'photo') changed = rememberImage(owner, value, position, source) || changed
-            if (owner && value.video_info?.variants && ['video', 'animated_gif'].includes(value.type)) {
-                const variants = value.video_info.variants.map(variant => ({
-                    url: mediaURL(variant.url), type: variant.content_type, bitrate: Number(variant.bitrate) || 0,
-                })).filter(variant => variant.url && ['video/mp4', 'application/x-mpegURL'].includes(variant.type))
-                const mp4 = variants.filter(variant => variant.type === 'video/mp4').sort((a, b) => b.bitrate - a.bitrate)
-                const variantId = variants.map(variant => new URL(variant.url).pathname.match(/^\/(?:amplify_video|ext_tw_video)\/(\d+)\//)?.[1]).find(Boolean)
-                const key = String(value.id_str || value.media_key || variantId || value.media_url_https || mp4[0]?.url || '')
-                if (variants.length && key) {
-                    const previous = posts.get(owner)?.get(key)
-                    const sourcePostId = postId(value.expanded_url) || (typeof value.source_status_id_str === 'string' && /^\d+$/.test(value.source_status_id_str) ? value.source_status_id_str : previous?.sourcePostId || null)
-                    const record = { id: key, post: owner, sourcePostId, poster: value.media_url_https || previous?.poster || '', duration: value.video_info.duration_millis || 0, allowDownload: value.allow_download_status?.allow_download ?? value.additional_media_info?.downloadable ?? null, mp4, hls: variants.find(variant => variant.type === 'application/x-mpegURL')?.url || null, source }
-                    if (!posts.has(owner)) posts.set(owner, new Map())
-                    if (JSON.stringify(previous) !== JSON.stringify(record)) {
-                        posts.get(owner).set(key, record)
-                        changed = true
-                    }
-                }
-            }
-            for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push([child, id])
-        }
-        while (posts.size > 200) {
-            const oldest = posts.keys().next().value
-            if (oldest === activePost) { const saved = posts.get(oldest); posts.delete(oldest); posts.set(oldest, saved) }
-            else posts.delete(oldest)
-        }
-        while (imagePosts.size > 200) {
-            const oldest = imagePosts.keys().next().value
-            if (oldest === imagePanel?.post) { const saved = imagePosts.get(oldest); imagePosts.delete(oldest); imagePosts.set(oldest, saved) }
-            else imagePosts.delete(oldest)
-        }
-        if (changed) {
-            schedule()
-            if (panel?.dialog.open && activePost && panel.media.options.length !== posts.get(activePost)?.size) renderMedia()
-            if (imagePanel?.dialog.open) renderImages()
-        }
-    }
-
-    function readScript(script) {
-        const text = script.textContent || ''
-        if ((!text.includes('video_info') && !(options.enable_image_tools && text.includes('media_url_https'))) || scripts.get(script) === text || text.length > 4 * 1024 * 1024) return
-        scripts.set(script, text)
-        try { ingest(JSON.parse(text), '页面数据'); return } catch (_) { /* Serialized hydration may wrap JSON in JavaScript. */ }
-        const first = text.indexOf('{'), last = text.lastIndexOf('}')
-        try { ingest(JSON.parse(text.slice(first, last + 1)), '页面数据'); return } catch (_) { /* Read string literals without executing page code. */ }
-        for (const match of text.matchAll(/"(?:[^"\\]|\\.)*"/g)) {
-            if (!match[0].includes('video_info') && !(options.enable_image_tools && match[0].includes('media_url_https'))) continue
-            try {
-                const decoded = JSON.parse(match[0])
-                if (typeof decoded === 'string' && decoded.trim().startsWith('{')) ingest(JSON.parse(decoded), '页面数据')
-            } catch (_) { /* An unrelated string is not a JSON payload. */ }
-        }
-    }
-
-    function apiRequest(url) {
-        try {
-            const parsed = new URL(url, location.href)
-            return parsed.origin === location.origin && /^\/i\/api\/(?:graphql|2)\//.test(parsed.pathname)
-        } catch (_) { return false }
-    }
-
-    const wrappedFetch = function (...args) {
-        const result = originalFetch.apply(this, args)
-        const url = typeof args[0] === 'string' || args[0] instanceof URL ? String(args[0]) : args[0]?.url
-        if (apiRequest(url)) result.then(response => {
-            if (destroyed || !response.ok) return
-            response.clone().json().then(data => { if (!destroyed) ingest(data, '接口响应') }).catch(() => {})
-        }).catch(() => {})
-        return result
-    }
-    const wrappedOpen = function (method, url, ...args) {
-        const result = originalOpen.call(this, method, url, ...args)
-        xhrURLs.set(this, url)
-        return result
-    }
-    const wrappedSend = function (...args) {
-        if (!apiRequest(xhrURLs.get(this))) return originalSend.apply(this, args)
-        const loaded = () => {
-            cleanups.splice(cleanups.indexOf(remove), 1)
-            if (destroyed || this.status < 200 || this.status >= 300) return
-            try { ingest(this.responseType === 'json' ? this.response : JSON.parse(this.responseText), '接口响应') } catch (_) { /* Non-JSON or aborted response. */ }
-        }
-        const remove = () => this.removeEventListener('loadend', loaded)
-        this.addEventListener('loadend', loaded, { once: true })
-        cleanups.push(remove)
-        try { return originalSend.apply(this, args) } catch (error) { remove(); cleanups.splice(cleanups.indexOf(remove), 1); throw error }
-    }
-    window.fetch = wrappedFetch
-    XMLHttpRequest.prototype.open = wrappedOpen
-    XMLHttpRequest.prototype.send = wrappedSend
-
     function listen(target, type, handler, options) {
         target.addEventListener(type, handler, options)
         cleanups.push(() => target.removeEventListener(type, handler, options))
@@ -999,98 +1486,8 @@ function startVideoTools(options) {
     listen(document, 'pointerdown', () => { keyboardFocus = false }, true)
     listen(document, 'touchstart', () => { keyboardFocus = false }, { capture: true, passive: true })
 
-    function mediaPermalink(url) {
-        try { return /\/(?:video|photo)\/\d+(?:\/|$)/.test(new URL(url, location.href).pathname) } catch (_) { return false }
-    }
-
-    function posterKey(url) {
-        try {
-            const parsed = new URL(url)
-            return parsed.hostname === 'pbs.twimg.com' && /^\/(?:amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\//.test(parsed.pathname) ? parsed.pathname.replace(/\.(?:jpe?g|png|webp)$/i, '') : null
-        } catch (_) { return null }
-    }
-
-    function identifyContext(scope) {
-        // Quote frames keep their display permalink here even when a nested
-        // article also links to the original source of a reused video.
-        for (const attribute of ['data-href', 'href']) {
-            const url = scope.getAttribute(attribute)
-            const id = postId(url)
-            if (id) return { id, method: mediaPermalink(url) ? 'media-permalink' : attribute }
-        }
-        const links = Array.from(scope.querySelectorAll('a[href]')).filter(link => {
-            const quote = link.parentElement.closest(`${quoteSelector}, [role="link"]`)
-            return (!quote || quote === scope || !scope.contains(quote)) && (scope.tagName !== 'ARTICLE' || link.closest('article') === scope)
-        })
-        const permalinks = links.filter(link => !mediaPermalink(link.href))
-        for (const link of permalinks.filter(link => link.querySelector('time'))) {
-            const id = postId(link.href)
-            if (id) return { id, method: 'timestamp' }
-        }
-        // A media permalink can name a third-party source. It must not take
-        // precedence over the quote's own ordinary (span-based) timestamp link.
-        const candidates = new Set(permalinks.map(link => postId(link.href)).filter(Boolean))
-        if (candidates.size === 1) return { id: candidates.values().next().value, method: 'permalink' }
-        if (candidates.size > 1) {
-            // New SSR can give both the display post and its media source
-            // ordinary links. Require a matching poster AND a reuse relation
-            // to another candidate. A cached source with the same poster alone
-            // cannot establish which post is displaying it.
-            const posters = new Set()
-            for (const player of players(scope)) {
-                const quote = player.closest(quoteSelector)
-                if ((quote && quote !== scope && scope.contains(quote)) || (scope.tagName === 'ARTICLE' && player.closest('article') !== scope)) continue
-                const nodes = player.tagName === 'VIDEO' ? [player] : player.querySelectorAll('video[poster], img')
-                for (const node of nodes) {
-                    const key = posterKey(node.getAttribute('poster') || node.currentSrc || node.src)
-                    if (key) posters.add(key)
-                }
-            }
-            const matches = Array.from(candidates).filter(id => Array.from(posts.get(id)?.values() || []).some(record =>
-                posters.has(posterKey(record.poster)) && record.sourcePostId !== id && candidates.has(record.sourcePostId)))
-            return matches.length === 1 ? { id: matches[0], method: 'media-match' } : null
-        }
-        const media = new Set(links.map(link => postId(link.href)).filter(Boolean))
-        return media.size === 1 ? { id: media.values().next().value, method: 'media-permalink' } : null
-    }
-
-    function identify(scope) { return identifyContext(scope)?.id || null }
-
-    function resolveMediaContext(node) {
-        const quote = node.closest(quoteSelector)
-        if (quote) {
-            const identity = identifyContext(quote)
-            // An unidentified quote is not the outer article's own media.
-            return identity && identity.method !== 'media-permalink' ? { scope: quote, ...identity } : null
-        }
-        const article = node.closest('article')
-        const frame = article?.parentElement?.closest('[role="link"]')
-        const boundary = frame || article
-        const scopes = []
-        for (let scope = node; scope; scope = scope.parentElement) {
-            if (scope.matches('[role="link"]')) scopes.unshift(scope)
-            if (scope === boundary) break
-        }
-        let media = null
-        // Legacy unmarked quote frames can contain extra role=link wrappers,
-        // or wrap the nearest article. Prefer the enclosing display frame.
-        for (const scope of scopes) {
-            const identity = identifyContext(scope)
-            if (!identity) {
-                const candidates = new Set(Array.from(scope.querySelectorAll('a[href]')).filter(link => !mediaPermalink(link.href)).map(link => postId(link.href)).filter(Boolean))
-                if (candidates.size > 1) return null
-                continue
-            }
-            const context = { scope, ...identity }
-            if (identity.method !== 'media-permalink') return context
-            media = context
-        }
-        // A frame wrapping a nested article is still a quote boundary, even
-        // when none of its links establish the display owner.
-        if (frame) return null
-        const identity = article && identifyContext(article)
-        return identity ? { scope: article, ...identity } : media
-    }
+    const saver = createXMediaSaver({ originalFetch, element, shadowHost, iconButton })
+    const { maxBytes, fetchMediaBlob, saveBlob, offerSystemShare, reportDownloadError, clearSavePrompt } = saver
 
     function clearShareRow() {
         if (!shareRow) return
@@ -1253,13 +1650,13 @@ function startVideoTools(options) {
             // the original pre-menu snapshot through that same activation.
             if (validShareContext() && shareContext.trigger === trigger && (!shareContext.menu || (shareContext.menu.isConnected && visibleMenu(shareContext.menu)))) {
                 shareDiagnostics.lastAttempt = 'recognized'
-                schedule()
+                updates.schedule()
                 return
             }
             clearShareRow()
             Object.assign(shareDiagnostics, { trigger: true, menu: false, action: null, dismissal: null, dismissed: null, download: null, lastAttempt: 'recognized' })
             shareContext = { id, scope, trigger, path: location.pathname, before: new Set(Array.from(document.querySelectorAll(menuSelector)).filter(visibleMenu)), menu: null }
-            schedule()
+            updates.schedule()
         } else if (!shareContext?.menu?.contains(target)) {
             clearShareRow()
             shareContext = null
@@ -1285,7 +1682,7 @@ function startVideoTools(options) {
         while (mount !== scope && !nodes.every(node => mount.contains(node))) mount = mount.parentElement
         // A tool is not a carousel slide. Escape the native swipeable list
         // before walking its outer layout, including mixed photo/video posts.
-        const carousel = mount.closest('[data-testid="ScrollSnap-SwipeableList"], [data-testid="ScrollSnap-List"]')
+        const carousel = mount.closest('[data-testid="ScrollSnap-SwipeableList"], [data-testid="ScrollSnap-List"], [class~="group/slides"]')
         if (carousel && scope.contains(carousel)) mount = carousel
         while (mount !== scope && mount.parentElement && mount.parentElement !== scope) {
             const parent = mount.parentElement
@@ -1303,105 +1700,95 @@ function startVideoTools(options) {
         }
     }
 
-    function scanImages() {
-        if (!options.enable_image_tools) return
-        const groups = new Map()
-        for (const node of document.querySelectorAll('[data-testid="tweetPhoto"], a[href*="/photo/"]')) {
+    const photoSelector = '[data-testid="tweetPhoto"], a[href*="/photo/"]'
+    const mediaSelector = [options.enable_video_tools && playerSelector, options.enable_image_tools && photoSelector].filter(Boolean).join(', ')
+
+    function collectImages(root, groups) {
+        for (const node of root.querySelectorAll(photoSelector)) {
             if (node.closest(marker)) continue
             const context = resolveMediaContext(node)
             if (!context) continue
             const { scope, id } = context
             if (node.tagName === 'A' && postId(node.href) !== id) continue
-            const container = node.querySelector('img') ? node : node.parentElement
-            const image = container?.querySelector('img')
+            const image = node.querySelector('img') || node.parentElement?.querySelector('img')
             const url = imageURL(image?.currentSrc || image?.src)
-            if (url) rememberImage(id, { media_url_https: url, expanded_url: node.closest('a')?.href || '', original_info: {} }, groups.get(scope)?.nodes.length || 0, '页面图片')
+            if (url) rememberImage(id, { media_url_https: url, expanded_url: node.closest('a')?.href || '' }, groups.get(scope)?.nodes.length || 0, '页面图片')
             if (!imagePosts.get(id)?.size) continue
-            if (!groups.has(scope)) groups.set(scope, { id, nodes: [] })
+            if (!groups.has(scope)) groups.set(scope, { id, nodes: [], root })
             groups.get(scope).nodes.push(node)
         }
-        for (const [scope, entry] of imageEntries) {
-            if (!scope.isConnected || !entry.host.isConnected || identify(scope) !== entry.post || !groups.has(scope)) {
+    }
+
+    function collectVideos(root, groups) {
+        for (const player of players(root)) {
+            if (player.closest(marker)) continue
+            const context = resolveMediaContext(player)
+            if (!context || groups.has(context.scope)) continue
+            const node = player.closest('[data-testid="videoPlayer"]') || player
+            groups.set(context.scope, { id: context.id, nodes: [node], root })
+        }
+    }
+
+    function reconcileEntries(current, groups, roots, full, images) {
+        for (const [scope, entry] of current) {
+            const reconsider = full || roots.has(entry.root) || groups.has(scope)
+            if (!scope.isConnected || !entry.host.isConnected || (reconsider && groups.get(scope)?.id !== entry.post)) {
                 entry.host.remove()
-                imageEntries.delete(scope)
+                current.delete(scope)
             }
         }
-        for (const [scope, { id, nodes }] of groups) {
-            const count = imagePosts.get(id).size
-            const label = `图片文件 · ${count}`
-            const previous = imageEntries.get(scope)
-            if (previous) { previous.button.querySelector('span').textContent = label; previous.button.setAttribute('aria-label', label); continue }
-            const { host, root } = shadowHost()
-            const button = iconButton('image', label)
+        for (const [scope, { id, nodes, root }] of groups) {
+            const count = (images ? imagePosts : posts).get(id)?.size || 1
+            const label = `${images ? '图片' : '视频'}文件 · ${count}`
+            const existing = current.get(scope)
+            if (existing) {
+                existing.root = root
+                if (existing.button.title === label) continue
+                existing.button.querySelector('span').textContent = label
+                existing.button.setAttribute('aria-label', label)
+                existing.button.title = label
+                continue
+            }
+            const shadow = shadowHost()
+            const button = iconButton(images ? 'image' : 'download', label)
             button.className = 'entry'
-            button.onclick = event => { event.preventDefault(); event.stopPropagation(); if (identify(scope) === id) openImagePanel(id, button) }
-            root.appendChild(button)
-            host.addEventListener('click', event => event.stopPropagation())
-            mountMediaEntry(host, nodes, scope)
-            imageEntries.set(scope, { host, button, post: id })
+            button.addEventListener('click', event => {
+                event.preventDefault()
+                event.stopPropagation()
+                if (images) {
+                    if (identify(scope) === id) openImagePanel(id, button)
+                    return
+                }
+                // Hydration can replace the original player without replacing
+                // its scope. Re-resolve live nodes rather than a stale ID.
+                const context = players(scope).map(resolveMediaContext).find(context => context?.scope === scope)
+                if (context?.id === id) openPanel(context, button)
+                else updates.invalidate(new Set([id]))
+            })
+            shadow.host.addEventListener('click', event => event.stopPropagation())
+            shadow.root.appendChild(button)
+            mountMediaEntry(shadow.host, nodes, scope)
+            current.set(scope, { host: shadow.host, button, post: id, root })
         }
     }
 
-    function scan() {
-        frame = null
-        if (destroyed || !document.body) return
+    function updateEntries(roots, full) {
         if (route !== location.pathname) { route = location.pathname; closePanel(); closeImagePanel(); clearSavePrompt() }
-        observer.disconnect()
-        try {
-            if (panel && !panel.host.isConnected) {
-                const wasOpen = panel.dialog.open
-                document.body.appendChild(panel.host)
-                if (wasOpen) { panel.dialog.close(); panel.dialog.showModal() }
-            }
-            if (imagePanel && !imagePanel.host.isConnected) {
-                const wasOpen = imagePanel.dialog.open
-                document.body.appendChild(imagePanel.host)
-                if (wasOpen) { imagePanel.dialog.close(); imagePanel.dialog.showModal() }
-            }
-            const contexts = new Map()
-            if (options.enable_video_tools) for (const player of players(document)) {
-                if (player.closest(marker)) continue
-                const context = resolveMediaContext(player)
-                if (context && !contexts.has(context.scope)) contexts.set(context.scope, { ...context, player })
-            }
-            for (const [scope, entry] of entries) {
-                if (!scope.isConnected || !entry.host.isConnected || contexts.get(scope)?.id !== entry.post) {
-                    entry.host.remove()
-                    entries.delete(scope)
-                } else {
-                    const label = `视频文件 · ${posts.get(entry.post)?.size || 1}`
-                    entry.button.querySelector('span').textContent = label
-                    entry.button.setAttribute('aria-label', label)
-                    entry.button.title = label
-                }
-            }
-            for (const [scope, { id, player }] of contexts) {
-                if (entries.has(scope)) continue
-                const { host, root } = shadowHost()
-                const button = iconButton('download', `视频文件 · ${posts.get(id)?.size || 1}`)
-                button.className = 'entry'
-                button.addEventListener('click', event => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    // Hydration can replace the original player without replacing
-                    // its scope. Re-resolve live nodes rather than a stale ID.
-                    const context = players(scope).map(resolveMediaContext).find(context => context?.scope === scope)
-                    if (context?.id === id) openPanel(context, button)
-                    else schedule()
-                })
-                // X's delegated click handlers must not treat this as a tweet tap.
-                host.addEventListener('click', event => event.stopPropagation())
-                root.appendChild(button)
-                mountMediaEntry(host, [player.closest('[data-testid="videoPlayer"]') || player], scope)
-                entries.set(scope, { host, button, post: id })
-            }
-            scanImages()
-            syncShareMenu()
-        } finally { observe() }
-    }
-
-    function schedule() {
-        if (!destroyed && frame === null && document.visibilityState !== 'hidden') frame = requestAnimationFrame(scan)
+        for (const current of [panel, imagePanel]) {
+            if (!current || current.host.isConnected) continue
+            const wasOpen = current.dialog.open
+            document.body.appendChild(current.host)
+            if (wasOpen) { current.dialog.close(); current.dialog.showModal() }
+        }
+        const videos = new Map(), images = new Map()
+        for (const root of roots) {
+            if (!root.isConnected) continue
+            if (options.enable_video_tools) collectVideos(root, videos)
+            if (options.enable_image_tools) collectImages(root, images)
+        }
+        if (options.enable_video_tools) reconcileEntries(entries, videos, roots, full, false)
+        if (options.enable_image_tools) reconcileEntries(imageEntries, images, roots, full, true)
+        if (shareContext) syncShareMenu()
     }
 
     function imageRecords(id) {
@@ -1595,7 +1982,7 @@ function startVideoTools(options) {
         current.files.clear()
         current.busy = false
         current.post = null
-        if (savePrompt && current.dialog.contains(savePrompt.host)) clearSavePrompt()
+        if (saver.hasPrompt(current)) clearSavePrompt()
         if (current.focusBefore?.isConnected) {
             if (keyboardFocus) current.focusBefore.focus({ preventScroll: true })
             else current.focusBefore.blur()
@@ -1642,7 +2029,7 @@ function startVideoTools(options) {
             }
             if (failed) { current.status.textContent = `${failed} 张图片准备失败，请重试或调整选择。`; return }
             current.status.textContent = ''
-            if (options.image_save_method === 'system_share') offerSystemShare(files, current.dialog, '图片')
+            if (options.image_save_method === 'system_share') offerSystemShare(files, current, '图片')
             else {
                 for (const file of files) saveBlob(file, file.name, current.dialog)
                 current.status.textContent = `已请求下载 ${files.length} 张图片。`
@@ -1828,7 +2215,7 @@ function startVideoTools(options) {
     function closePanel() {
         if (!panel?.dialog.open) return
         panel.dialog.close()
-        if (savePrompt && panel.dialog.contains(savePrompt.host)) clearSavePrompt()
+        if (saver.hasPrompt(panel)) clearSavePrompt()
         activePost = null
         activeResolution = null
         metadataController?.abort()
@@ -1869,140 +2256,10 @@ function startVideoTools(options) {
         }
     }
 
-    async function fetchMediaBlob(url, controller, types, limit = maxBytes, kind = '视频') {
-        controllers.add(controller)
-        const timeout = setTimeout(() => controller.abort(), 60000)
-        try {
-            const response = await originalFetch.call(window, url, { credentials: 'omit', signal: controller.signal })
-            const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
-            if (!response.ok || !types.includes(type)) throw new Error('Invalid media response')
-            if (Number(response.headers.get('content-length')) > limit) { await response.body?.cancel(); throw new Error(`${kind}较大，准备文件总量不能超过 64 MB。`) }
-            const chunks = []
-            let size = 0
-            const reader = response.body.getReader()
-            for (;;) {
-                const { done, value } = await reader.read()
-                if (done) break
-                size += value.byteLength
-                if (size > limit) { await reader.cancel(); throw new Error(`${kind}较大，准备文件总量不能超过 64 MB。`) }
-                chunks.push(value)
-            }
-            return new Blob(chunks, { type })
-        } finally {
-            clearTimeout(timeout)
-            controllers.delete(controller)
-        }
-    }
-
-    function fetchVideoBlob(url, controller) { return fetchMediaBlob(url, controller, ['video/mp4']) }
-
-    function saveBlob(blob, filename, mount = document.body) {
-        const blobURL = URL.createObjectURL(blob)
-        objectURLs.add(blobURL)
-        const link = element('a')
-        link.setAttribute('data-stash-x-video', 'download')
-        link.href = blobURL
-        link.download = filename
-        link.addEventListener('click', event => event.stopPropagation())
-        mount.appendChild(link)
-        link.click()
-        link.remove()
-        const timer = setTimeout(() => { URL.revokeObjectURL(blobURL); objectURLs.delete(blobURL); timers.delete(timer) }, 60000)
-        timers.add(timer)
-    }
-
-    function reportDownloadError(message) {
-        downloadNotice?.remove()
-        const { host, root } = shadowHost()
-        const status = element('p', message)
-        status.setAttribute('role', 'status')
-        status.style.cssText = 'margin:0;padding:10px 14px;border-radius:4px;background:light-dark(#0f1419,#eff3f4);color:light-dark(#fff,#0f1419)'
-        host.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);z-index:2147483647;pointer-events:none'
-        root.appendChild(status)
-        document.body.appendChild(host)
-        downloadNotice = host
-        const timer = setTimeout(() => { host.remove(); timers.delete(timer) }, 6000)
-        timers.add(timer)
-    }
-
-    function clearSavePrompt() {
-        if (savePrompt && imagePanel?.dialog.contains(savePrompt.host)) imagePanel.save.hidden = false
-        savePrompt?.host.remove()
-        savePrompt = null
-    }
-
-    function offerSystemShare(files, mount = document.body, kind = '视频') {
-        clearSavePrompt()
-        const { host, root } = shadowHost()
-        host.setAttribute('data-stash-x-video', 'save-prompt')
-        const inline = mount !== document.body
-        host.style.cssText = inline ? 'display:block;margin:0 16px 16px' : 'position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:440px;max-width:calc(100% - 24px);z-index:2147483647'
-        const surface = element('section')
-        surface.setAttribute('aria-label', `${kind}保存`)
-        surface.style.cssText = 'padding:12px;background:light-dark(#fff,#15202b);border:1px solid light-dark(#cfd9de,#536471);border-radius:6px'
-        const status = element('p')
-        status.className = 'status'
-        status.setAttribute('role', 'status')
-        const actions = element('div')
-        actions.className = 'actions'
-        actions.style.marginTop = '8px'
-        const share = iconButton('share', '系统分享')
-        const download = iconButton('download', '浏览器下载')
-        const dismiss = iconButton('close', '关闭保存提示')
-        dismiss.className = 'icon'
-        dismiss.querySelector('span').hidden = true
-        let supported = false
-        try { supported = typeof navigator.share === 'function' && navigator.canShare?.({ files }) === true } catch (_) { /* Unsupported file sharing keeps the browser download available. */ }
-        share.hidden = !supported
-        status.textContent = supported ? `${kind}已准备好。` : `此浏览器不支持分享这些${kind}，可使用浏览器下载。`
-        actions.append(share, download, dismiss)
-        surface.append(status, actions)
-        root.appendChild(surface)
-        root.addEventListener('click', event => event.stopPropagation())
-        root.addEventListener('keydown', event => {
-            if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); clearSavePrompt() }
-        })
-        if (imagePanel?.dialog === mount) {
-            host.style.cssText = 'display:block'
-            imagePanel.save.hidden = true
-            imagePanel.footer.appendChild(host)
-        } else mount.appendChild(host)
-        const current = { host }
-        savePrompt = current
-        const notify = message => {
-            if (inline && panel?.dialog === mount && panel.dialog.open) panel.status.textContent = message
-            else if (inline && imagePanel?.dialog === mount && imagePanel.dialog.open) imagePanel.status.textContent = message
-            else reportDownloadError(message)
-        }
-        dismiss.onclick = clearSavePrompt
-        download.onclick = () => {
-            for (const file of files) saveBlob(file, file.name, mount)
-            clearSavePrompt()
-            notify('已请求浏览器下载。')
-        }
-        share.onclick = async () => {
-            if (share.disabled || destroyed || savePrompt !== current) return
-            share.disabled = download.disabled = dismiss.disabled = true
-            try {
-                // Call before any await: iOS requires a fresh user activation.
-                await navigator.share({ files })
-                if (destroyed || savePrompt !== current) return
-                clearSavePrompt()
-                notify('已交给系统分享。')
-            } catch (error) {
-                if (destroyed || savePrompt !== current) return
-                status.textContent = error.name === 'AbortError' ? '已取消分享。' : '系统分享未能打开，可重试或使用浏览器下载。'
-            } finally {
-                share.disabled = download.disabled = dismiss.disabled = false
-            }
-        }
-        if (supported && navigator.userActivation?.isActive) share.onclick()
-    }
-
     async function downloadSharedPost(context) {
         const controller = new AbortController()
         const button = shareRow?.button
-        downloadNotice?.remove()
+        saver.clearNotice()
         shareDownloads.set(context.id, controller)
         button?.setAttribute('aria-busy', 'true')
         shareDiagnostics.download = 'preparing'
@@ -2020,12 +2277,12 @@ function startVideoTools(options) {
             const files = []
             let totalBytes = 0
             for (const record of media) {
-                const blob = await fetchVideoBlob(record.mp4[0].url, controller)
+                const limit = options.video_save_method === 'system_share' ? maxBytes - totalBytes : maxBytes
+                const blob = await fetchMediaBlob(record.mp4[0].url, controller, ['video/mp4'], limit)
                 if (destroyed || controller.signal.aborted) return
                 const filename = `x-${context.id}-${record.id}.mp4`
                 if (options.video_save_method === 'system_share') {
                     totalBytes += blob.size
-                    if (totalBytes > maxBytes) throw new Error('视频较大')
                     files.push(new File([blob], filename, { type: 'video/mp4' }))
                 } else saveBlob(blob, filename)
             }
@@ -2063,7 +2320,7 @@ function startVideoTools(options) {
                 files.push(new File([blob], `x-${id}-${record.id}.mp4`, { type: 'video/mp4' }))
             }
             if (options.video_save_method === 'system_share') {
-                offerSystemShare(files, current.dialog)
+                offerSystemShare(files, current)
                 current.status.textContent = ''
             } else {
                 for (const file of files) saveBlob(file, file.name, current.dialog)
@@ -2077,43 +2334,22 @@ function startVideoTools(options) {
         }
     }
 
-    const observer = new MutationObserver(mutations => {
-        let changed = false
-        for (const mutation of mutations) {
-            const target = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement
-            if (target?.closest(marker)) continue
-            if (target?.tagName === 'SCRIPT') readScript(target)
-            for (const node of mutation.addedNodes) {
-                if (node.nodeType !== 1 || node.matches(marker)) continue
-                if (node.tagName === 'SCRIPT') readScript(node)
-                else node.querySelectorAll('script').forEach(readScript)
-            }
-            if (target?.closest('script, style')) continue
-            if (mutation.type === 'childList' && Array.from(mutation.addedNodes).every(node => node.nodeType === 1 && node.matches(`script, style, ${marker}`)) && Array.from(mutation.removedNodes).every(node => node.nodeType === 1 && node.matches('script, style'))) continue
-            changed = true
-        }
-        if (changed) schedule()
-    })
-    function observe() { observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['href', 'data-href', 'data-slot', 'role', 'src', 'poster', 'data-testid'] }) }
+    // Install capture before X's first request. A full pass is reserved for
+    // startup, returning to a page or changing routes.
+    const updates = watchXMedia({ marker, quoteSelector, mediaSelector, postId, readScript, update: updateEntries, menuPending: () => !!shareContext })
+    cleanups.push(observeXMediaResponses(ingest))
     function readInitial() {
         if (destroyed) return
         if (window.__INITIAL_STATE__) ingest(window.__INITIAL_STATE__, '页面数据')
         document.querySelectorAll('script').forEach(readScript)
-        schedule()
+        updates.refresh()
     }
-    observe()
     listen(document, 'DOMContentLoaded', readInitial, { once: true })
     listen(window, 'pageshow', readInitial)
-    listen(document, 'visibilitychange', () => { if (document.visibilityState !== 'hidden') schedule() })
-    listen(window, 'popstate', schedule)
-    for (const key of ['pushState', 'replaceState']) {
-        const original = history[key]
-        const wrapper = function (...args) { const result = original.apply(this, args); schedule(); return result }
-        history[key] = wrapper
-        cleanups.push(() => { if (history[key] === wrapper) history[key] = original })
-    }
+    listen(document, 'visibilitychange', () => { if (document.visibilityState !== 'hidden') updates.refresh() })
+    cleanups.push(subscribeXRoute(pathChanged => { if (pathChanged) updates.refresh() }))
     window.__stashXVideos = {
-        isOpen: () => !!panel?.dialog.open || !!imagePanel?.dialog.open || !!shareContext?.activating || !!savePrompt,
+        isOpen: () => !!panel?.dialog.open || !!imagePanel?.dialog.open || !!shareContext?.activating || saver.hasPrompt(),
         diagnostics: () => ({
             toolbarEnabled: options.enable_video_tools,
             shareEnabled: options.enable_share_menu_download,
@@ -2137,30 +2373,27 @@ function startVideoTools(options) {
             closeImagePanel()
             clearShareRow()
             shareContext = null
-            observer.disconnect()
-            if (frame !== null) cancelAnimationFrame(frame)
+            updates.destroy()
             controllers.forEach(controller => controller.abort())
             shareDownloads.clear()
-            downloadNotice?.remove()
-            clearSavePrompt()
+            saver.destroy()
             timers.forEach(timer => clearTimeout(timer))
-            objectURLs.forEach(url => URL.revokeObjectURL(url))
             cleanups.forEach(cleanup => cleanup())
             entries.forEach(entry => entry.host.remove())
             imageEntries.forEach(entry => entry.host.remove())
+            entries.clear()
+            imageEntries.clear()
             panel?.host.remove()
             imagePanel?.host.remove()
             posts.clear()
             imagePosts.clear()
-            if (window.fetch === wrappedFetch) window.fetch = originalFetch
-            if (XMLHttpRequest.prototype.open === wrappedOpen) XMLHttpRequest.prototype.open = originalOpen
-            if (XMLHttpRequest.prototype.send === wrappedSend) XMLHttpRequest.prototype.send = originalSend
             delete window.__stashXVideos
         },
     }
     if (document.readyState !== 'loading') readInitial()
 }
 
+const X_SCRIPT_VERSION = '20261214.1'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
 
 async function loadLayoutDiagnosticsSource() {
@@ -2170,9 +2403,9 @@ async function loadLayoutDiagnosticsSource() {
         if (status >= 200 && status < 300 && typeof result.data === 'string' && result.data.includes('function startLayoutDiagnostics')) {
             return result.data
         }
-        echo(`[Warn] 页面布局诊断脚本下载失败：HTTP ${status}`)
-    } catch (error) {
-        echo(`[Warn] 页面布局诊断脚本下载失败：${error.error || error}`)
+        echo('[Warn] 布局诊断响应无效')
+    } catch (_) {
+        echo('[Warn] 布局诊断下载失败')
     }
     return null
 }
@@ -2183,103 +2416,111 @@ function addDiagnosticFailureNotice(document, container) {
     container.appendChild(notice)
 }
 
-function hasEnabledXFeatures(options) {
-    const { close_video_panel_on_safari_open: _, ...features } = options
-    return Object.values(features).some(value => value === true)
+function splitXOptions(options) {
+    const { enable_layout_diagnostics, enable_video_tools, close_video_panel_on_safari_open, enable_share_menu_download,
+        video_save_method, enable_image_tools, image_save_method, ...layout } = options
+    const media = { enable_video_tools, close_video_panel_on_safari_open, enable_share_menu_download,
+        video_save_method, enable_image_tools, image_save_method }
+    const useLayout = Object.values(layout).includes(true)
+    const useMedia = enable_video_tools || enable_share_menu_download || enable_image_tools
+    if (!useLayout && !useMedia && !enable_layout_diagnostics) return null
+    return {
+        layout: useLayout ? layout : null,
+        media: useMedia ? media : null,
+        diagnostics: enable_layout_diagnostics ? Object.fromEntries(Object.entries(options)
+            .filter(([, value]) => typeof value === 'boolean' || Number.isFinite(value))) : null,
+    }
 }
 
-function removeAds(document, options, diagnosticSource = null) {
-    if (!hasEnabledXFeatures(options)) return false
-    const script = document.createElement('script')
+// Page functions cannot close over Stash globals. Only pass validated data and
+// explicit helpers, keeping the delivered script self-contained.
+function pageCall(entrypoint, settings, helpers) {
+    const dependencies = Object.entries(helpers).map(([name, fn]) => `${name}: ${fn.toString()}`)
+    return `(${entrypoint.toString()})(${JSON.stringify(settings)}, {${dependencies.join(', ')}});`.replace(/<\/script/gi, '<\\/script')
+}
+
+function injectMedia(document, media) {
+    const video = document.createElement('script')
+    video.setAttribute('data-stash-x-video', 'bootstrap')
+    const bootstrap = pageCall(startVideoTools, media, {
+        subscribeXRoute, createXMediaStore, observeXMediaResponses, createXMediaContext, watchXMedia, createXMediaSaver,
+    })
+    video.textContent = `window.__stashXVideoStatus={version:"${X_SCRIPT_VERSION}",phase:"starting"};
+        try { ${bootstrap} window.__stashXVideoStatus.phase="ready" }
+        catch(e) { window.__stashXVideoStatus.phase="error"; window.__stashXVideoStatus.errorName=e.name }`
+    const head = document.head || document.documentElement
+    const firstScript = head.querySelector('script')
+    if (firstScript) firstScript.before(video)
+    else head.appendChild(video)
+}
+
+function removeAds(document, features, diagnosticSource = null) {
+    if (!features) return false
     const container = document.body || document.documentElement
-    const settings = JSON.stringify(options).replace(/</g, '\\u003c')
     const navigation = getXNavigationSelectors()
-    script.textContent = `(${removeAdsCode.toString()})(${settings}, ${JSON.stringify(navigation)});`
-    if (options.enable_video_tools || options.enable_share_menu_download || options.enable_image_tools) {
-        const video = document.createElement('script')
-        video.setAttribute('data-stash-x-video', 'bootstrap')
-        video.textContent = `window.__stashXVideoStatus={version:"20261125.1",phase:"starting"};try{(${startVideoTools.toString()})(${JSON.stringify({ enable_video_tools: options.enable_video_tools, close_video_panel_on_safari_open: options.close_video_panel_on_safari_open, enable_share_menu_download: options.enable_share_menu_download, video_save_method: options.video_save_method, enable_image_tools: options.enable_image_tools, image_save_method: options.image_save_method })});window.__stashXVideoStatus.phase="ready"}catch(e){window.__stashXVideoStatus.phase="error";window.__stashXVideoStatus.errorName=e.name;}`
-        const head = document.head || document.documentElement
-        const firstScript = head.querySelector('script')
-        if (firstScript) firstScript.before(video)
-        else head.appendChild(video)
-    }
-    if (options.enable_layout_diagnostics && !diagnosticSource) {
+    if (features.media) injectMedia(document, features.media)
+    if (features.diagnostics && !diagnosticSource) {
         addDiagnosticFailureNotice(document, container)
-    } else if (options.enable_layout_diagnostics) {
+    } else if (features.diagnostics) {
         const diagnostic = document.createElement('script')
         diagnostic.textContent = diagnosticSource.replace(/<\/script/gi, '<\\/script')
         diagnostic.setAttribute('data-layout-config', JSON.stringify({
             site: 'x',
+            scriptVersion: X_SCRIPT_VERSION,
             hiddenClass: 'x-ad-hidden',
             publicRoutes: ['/home', '/explore'],
             targets: {
                 topNav: navigation.topNav,
+                timelineTabs: "main header.x-page-header-surface [role='tablist']",
                 banner: "header[role='banner']",
-                primaryColumn: "[data-testid='primaryColumn']",
-                sidebarColumn: "[data-testid='sidebarColumn']",
+                primaryColumn: navigation.primaryColumn,
+                sidebarColumn: navigation.sidebarColumn,
                 bottomBar: navigation.bottomBar,
+                bottomCurrent: navigation.mobileBottomBar + " a[aria-current='page']",
+                bottomHighlight: navigation.mobileBottomBar + " > span[aria-hidden='true'].absolute.inset-1 > span",
                 bottomGrok: "nav a[href='/i/grok']:not(header a), [data-testid='BottomBar'] a[href='/i/grok']",
-                navNotifications: "a[data-testid='AppTabBar_Notifications_Link'], [data-testid='BottomBar'] a[href='/notifications']",
-                navMessages: "a[data-testid='AppTabBar_DirectMessage_Link'], [data-testid='BottomBar'] a[href='/messages'], [data-testid='BottomBar'] a[href^='/i/chat']",
+                navNotifications: "a[data-testid='AppTabBar_Notifications_Link'], :is(nav, [data-testid='BottomBar']) a[href='/notifications']",
+                navMessages: "a[data-testid='AppTabBar_DirectMessage_Link'], :is(nav, [data-testid='BottomBar']) a[href='/messages'], :is(nav, [data-testid='BottomBar']) a[href^='/i/chat']",
             },
-            settings: {
-                hide_top_nav: options.hide_top_nav,
-                hide_home_composer: options.hide_home_composer,
-                enable_custom_layout: options.enable_custom_layout,
-                center_primary_column: options.center_primary_column,
-                hide_bottom_bar: options.hide_bottom_bar,
-                hide_bottom_bar_on_scroll: options.hide_bottom_bar_on_scroll,
-                hide_nav_notifications: options.hide_nav_notifications,
-                hide_nav_messages: options.hide_nav_messages,
-                hide_notification_badge: options.hide_notification_badge,
-                hide_show_posts_prompt: options.hide_show_posts_prompt,
-                enable_video_tools: options.enable_video_tools,
-                close_video_panel_on_safari_open: options.close_video_panel_on_safari_open,
-                enable_share_menu_download: options.enable_share_menu_download,
-                video_save_method: options.video_save_method,
-                enable_image_tools: options.enable_image_tools,
-                image_save_method: options.image_save_method,
-            },
+            settings: features.diagnostics,
         }))
         container.appendChild(diagnostic)
     }
-    container.appendChild(script)
+    if (features.layout) {
+        const script = document.createElement('script')
+        script.setAttribute('data-stash-x-layout', X_SCRIPT_VERSION)
+        script.textContent = pageCall(removeAdsCode, { options: features.layout, navigation }, { subscribeXRoute, nextScrollState })
+        container.appendChild(script)
+    }
     return true
 }
 
-
-async function main() {
-    const options = getXOptions()
-    if (!hasEnabledXFeatures(options)) {
-        $done({})
-        return
-    }
-    switch (getScriptType()) {
-        case "response":
-            let url = (new URL($request.url))
-            let body = getScriptResponseBody()
-            let ct = Object.entries($response.headers || {}).find(([name]) => name.toLowerCase() === 'content-type')?.[1]
-            if (ct && ct.toLowerCase().includes("text/html") && body) {
-                echo(`url: ${url}, path: ${url.pathname}`)
-                const document = new DOMParser().parseFromString(body, 'text/html')
-                const diagnosticSource = options.enable_layout_diagnostics ? await loadLayoutDiagnosticsSource() : null
-                if (!removeAds(document, options, diagnosticSource)) {
-                    $done({})
-                    break
-                }
-                // Keep the original document mode; outerHTML alone drops the doctype.
-                const doctype = document.doctype
-                const declaration = doctype ? `<!DOCTYPE ${doctype.name}${doctype.publicId ? ` PUBLIC "${doctype.publicId}"` : ''}${doctype.systemId ? `${doctype.publicId ? '' : ' SYSTEM'} "${doctype.systemId}"` : ''}>` : ''
-                $done({ body: declaration + document.documentElement.outerHTML })
-                break
-            }
-        default:
-            $done({})
-    }
+function serializeDocument(document) {
+    // outerHTML alone drops the doctype and can switch the page into quirks mode.
+    const doctype = document.doctype
+    const declaration = doctype ? `<!DOCTYPE ${doctype.name}${doctype.publicId ? ` PUBLIC "${doctype.publicId}"` : ''}${doctype.systemId ? `${doctype.publicId ? '' : ' SYSTEM'} "${doctype.systemId}"` : ''}>` : ''
+    return declaration + document.documentElement.outerHTML
 }
 
-main().catch(error => {
-    echo('[Error]', error instanceof Error ? error.message : String(error))
-    $done({})
-})
+async function main() {
+    if (!/^https:\/\/x\.com\//.test($request.url)) return {}
+    const type = Object.entries($response.headers || {}).find(([name]) => name.toLowerCase() === 'content-type')?.[1]
+    if (typeof type !== 'string' || !/^\s*text\/html\s*(?:;|$)/i.test(type)) return {}
+    const features = splitXOptions(getXOptions(typeof $argument === 'undefined' ? undefined : $argument))
+    if (!features) return {}
+    const body = getScriptResponseBody()
+    if (!body) return {}
+    const document = new DOMParser().parseFromString(body, 'text/html')
+    const diagnosticSource = features.diagnostics ? await loadLayoutDiagnosticsSource() : null
+    removeAds(document, features, diagnosticSource)
+    return { body: serializeDocument(document) }
+}
+
+// A failure in $done itself must never trigger another completion.
+if (getScriptType() === 'response') {
+    return main().then(result => $done(result), error => {
+        echo('[Error] HTML 处理失败', error instanceof TypeError ? 'TypeError' : 'Error')
+        $done({})
+    })
+}
+$done({})

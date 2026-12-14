@@ -3,12 +3,12 @@
 <meta charset="utf-8">
 <title>X runtime correctness and scheduling checks</title>
 <pre id="result">Running...</pre>
+<script src="/tests/x-helpers.js"></script>
 <script type="module">
 if (!new URL(location.href).searchParams.has('fixture')) {
     const output = document.querySelector('#result');
     try {
         const source = await (await fetch('../script/ad/x.js')).text();
-        const functions = source.slice(source.indexOf('function getXOptions()'), source.indexOf('\nconst LAYOUT_DIAGNOSTICS_URL'));
         let passed = 0;
         function assert(condition, message) { if (!condition) throw new Error(message); passed++; }
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -22,11 +22,11 @@ if (!new URL(location.href).searchParams.has('fixture')) {
         doc.body.innerHTML = `<header role="banner"><nav><a id="premium" href="/i/premium_sign_up">Premium</a></nav></header>
             <div data-testid="primaryColumn"><div data-testid="cellInnerDiv" id="row"><button>Show 56 posts</button></div></div>
             <div data-testid="sidebarColumn"><aside id="card"><a href="/i/premium_sign_up">Subscribe</a><div data-testid="UserCell">Suggested</div></aside></div>`;
-        const api = new win.Function(`${functions}; return { getXOptions, removeAdsCode };`)();
+        const api = xFunctions(source, win);
         const defaults = api.getXOptions();
         const originalPushState = win.history.pushState;
         const originalReplaceState = win.history.replaceState;
-        const disabled = Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, typeof value === 'boolean' ? false : value]));
+        const disabled = disabledXOptions(defaults);
         let queries = 0, globalSpanScans = 0, frames = 0, rects = 0, intervals = 0;
         const originalQuery = doc.querySelectorAll.bind(doc);
         doc.querySelectorAll = selector => { queries++; if (selector === 'span') globalSpanScans++; return originalQuery(selector); };
@@ -277,6 +277,30 @@ if (!new URL(location.href).searchParams.has('fixture')) {
                 '<div data-testid="primaryColumn" style="height:2500px">Timeline</div>';
         };
         const topVisible = () => visible(doc.getElementById('foreground-top'));
+        // Hold animation frames across SPA navigation. Include the 56px wrapper
+        // and the sibling add button to catch gaps left by hiding only the tabs.
+        for (const enabled of [true, false]) {
+            win.history.replaceState({}, '', '/home');
+            doc.body.innerHTML = '<main><header class="x-page-header-surface" data-page-header>' +
+                '<div class="grid h-[53px] sm:hidden" style="height:53px">X</div>' +
+                '<div data-orientation="horizontal"><div style="height:56px"><div role="tablist"><button data-pinned-timeline="for-you">For you</button></div><button id="add-list">+</button></div></div>' +
+                '</header><section>Feed</section></main>';
+            api.removeAdsCode({ ...disabled, hide_top_nav: enabled, hide_chat_drawer: true });
+            const height = () => doc.querySelector('main header').offsetHeight;
+            const feed = doc.querySelector('main section');
+            assert(height() === (enabled ? 0 : 109) && visible(doc.getElementById('add-list')) === !enabled, 'Home header left its add button or a spacer behind');
+            assert(feed.offsetTop === doc.querySelector('main').offsetTop + height(), 'Home content does not start directly below its header');
+            win.history.pushState({}, '', '/explore');
+            assert(height() === 109, 'Explore inherited the hidden Home tabs');
+            win.history.replaceState({}, '', '/user');
+            assert(visible(doc.querySelector('[role="tablist"]')), 'Profile tabs were hidden');
+            win.history.replaceState({}, '', '/home?tab=following');
+            doc.querySelector('header').replaceWith(doc.querySelector('header').cloneNode(true));
+            assert(height() === (enabled ? 0 : 109), 'Re-mounted Home tabs require a scroll or frame to hide');
+            win.__stashXBlocker.destroy();
+            assert(height() === 109 && !doc.documentElement.classList.contains('x-ad-hide-home-tabs'), 'Home tab styles survived destroy');
+            heldFrames.clear();
+        }
         for (const enabled of [true, false]) {
             hidden = false;
             win.history.replaceState({}, '', '/home');
@@ -340,9 +364,8 @@ if (!new URL(location.href).searchParams.has('fixture')) {
 
         // Verify complete response navigation, doctype and async $done paths.
         for (const [doctype, expectedMode] of [['<!doctype html>', 'CSS1Compat'], ['', 'BackCompat'], ['<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">', 'CSS1Compat']]) {
-            const result = await new Promise(resolve => new Function('$argument', '$script', '$request', '$response', '$done', source)(
-                JSON.stringify({ ...disabled, hide_chat_drawer: true }), { type: 'response' }, { url: 'https://x.com/home' },
-                { headers: { 'content-type': 'text/html' }, body: `${doctype}<html><head></head><body>Original</body></html>` }, resolve));
+            const { result } = await runXResponse({ source, argument: JSON.stringify({ ...disabled, hide_chat_drawer: true }),
+                body: `${doctype}<html><head></head><body>Original</body></html>` });
             const navigation = document.createElement('iframe');
             const ready = new Promise(resolve => navigation.onload = resolve);
             navigation.src = URL.createObjectURL(new Blob([result.body], { type: 'text/html' }));

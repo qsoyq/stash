@@ -1,10 +1,10 @@
+const { renderX } = require('./x-helpers.js');
 const assert = require('node:assert/strict');
 const { readFile, mkdir } = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 
 module.exports = async function checkShareMenu(browser, engine, width) {
-    const source = await readFile(path.join(__dirname, '../script/ad/x.js'), 'utf8');
     const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
     page.setDefaultTimeout(10000);
     const errors = [];
@@ -68,21 +68,9 @@ module.exports = async function checkShareMenu(browser, engine, width) {
             return route.fulfill({ contentType: 'text/html; charset=utf-8', body: pathname.startsWith('/i/web/status/') ? `<script type="application/json">${JSON.stringify(data)}</script>` : rewritten });
         });
         const boot = async (entry, menu, escape = true, saveMethod = 'browser') => {
-            rewritten = await page.evaluate(async ({ source, html, entry, menu, escape, saveMethod }) => {
-                const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-                const parser = source.slice(source.indexOf('function getXOptions()'), source.indexOf('function removeAdsCode('));
-                const defaults = new Function(`${parser}; return getXOptions();`)();
-                const options = Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, typeof value === 'boolean' ? false : value]));
-                options.enable_video_tools = entry;
-                options.enable_share_menu_download = menu;
-                options.enable_escape_back = escape;
-                options.video_save_method = saveMethod;
-                let result;
-                await new AsyncFunction('$request', '$response', '$script', '$argument', '$done', source)(
-                    { url: 'https://x.com/u/status/101' }, { headers: { 'content-type': 'text/html' }, body: html },
-                    { type: 'response' }, JSON.stringify(options), value => { result = value; });
-                return result.body || html;
-            }, { source, html, entry, menu, escape, saveMethod });
+            rewritten = (await renderX(page, html, {
+                enable_video_tools: entry, enable_share_menu_download: menu, enable_escape_back: escape, video_save_method: saveMethod,
+            })).body || html;
             await page.goto('https://x.com/u/status/101');
         };
         const replacement = page.locator('[data-stash-x-video="share-download"]');

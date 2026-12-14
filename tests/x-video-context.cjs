@@ -1,11 +1,9 @@
+const { renderX } = require('./x-helpers.js');
 const assert = require('node:assert/strict');
-const { readFile } = require('node:fs/promises');
-const path = require('node:path');
 
 // The displayed quote B reuses C's video; neither its source permalink nor
 // its outer comment A is the owner used by the media cache.
 module.exports = async function checkVideoContext(browser, engine, width) {
-    const source = await readFile(path.join(__dirname, '../script/ad/x.js'), 'utf8');
     const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
     page.setDefaultTimeout(5000);
     const errors = [];
@@ -72,19 +70,9 @@ module.exports = async function checkVideoContext(browser, engine, width) {
         const boot = async (dom, data, id = parent) => {
             requests.length = 0;
             const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;font:16px sans-serif}article{padding:12px}video{width:280px;height:90px}#quote{border:1px solid #ccc;padding:12px}</style><script type="application/json">${JSON.stringify(data)}</script></head><body>${dom}</body></html>`;
-            rewritten = await page.evaluate(async ({ source, html, id }) => {
-                const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-                const parser = source.slice(source.indexOf('function getXOptions()'), source.indexOf('function removeAdsCode('));
-                const defaults = new Function(`${parser};return getXOptions();`)();
-                const settings = Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, typeof value === 'boolean' ? false : value]));
-                settings.enable_video_tools = true;
-                settings.enable_share_menu_download = true;
-                let result;
-                await new AsyncFunction('$request', '$response', '$script', '$argument', '$done', source)(
-                    { url: `https://x.com/u/status/${id}` }, { headers: { 'content-type': 'text/html' }, body: html },
-                    { type: 'response' }, JSON.stringify(settings), value => { result = value; });
-                return result.body;
-            }, { source, html, id });
+            rewritten = (await renderX(page, html, {
+                enable_video_tools: true, enable_share_menu_download: true,
+            }, `https://x.com/u/status/${id}`)).body;
             await page.goto(`https://x.com/u/status/${id}`);
             await page.waitForFunction(() => !!window.__stashXVideos);
         };

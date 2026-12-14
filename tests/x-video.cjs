@@ -1,10 +1,10 @@
+const { renderX } = require('./x-helpers.js');
 const assert = require('node:assert/strict');
 const { readFile, mkdir } = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 
 module.exports = async function checkVideoTools(browser, engine, width) {
-    const source = await readFile(path.join(__dirname, '../script/ad/x.js'), 'utf8');
     const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: width < 600, hasTouch: width < 600 });
     page.setDefaultTimeout(10000);
     const errors = [];
@@ -34,20 +34,9 @@ module.exports = async function checkVideoTools(browser, engine, width) {
         <script>window.fetchBody=fetch('/i/api/graphql/early/TweetDetail').then(r=>r.json());var earlyXHR=new XMLHttpRequest();earlyXHR.open('GET','/i/api/graphql/xhr/TweetDetail');earlyXHR.send();</script>
         </head><body><main data-testid="primaryColumn">${article('101', quote)}${newArticle}${article('404')}${article('505')}${article('606')}${article('707')}${article('808').replace('<div data-testid="videoPlayer"><video controls playsinline></video></div>', '<div style="overflow:hidden;aspect-ratio:1"><div data-testid="previewInterstitial"><button data-testid="playButton">Play</button><img alt="" /></div></div>')}</main></body></html>`;
     try {
-        const render = async (body, enabled, safariAutoClose) => page.evaluate(async ({ source, body, enabled, safariAutoClose }) => {
-            const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-            const optionsCode = source.slice(source.indexOf('function getXOptions()'), source.indexOf('function removeAdsCode('));
-            const defaults = new Function(`${optionsCode};return getXOptions();`)();
-            const settings = Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, typeof value === 'boolean' ? false : value]));
-            settings.enable_video_tools = enabled;
-            settings.enable_escape_back = enabled;
-            settings.close_video_panel_on_safari_open = safariAutoClose;
-            let result;
-            await new AsyncFunction('$request', '$response', '$script', '$argument', '$done', source)(
-                { url: 'https://x.com/u/status/101' }, { headers: { 'content-type': 'text/html' }, body },
-                { type: 'response' }, JSON.stringify(settings), value => { result = value; });
-            return result;
-        }, { source, body, enabled, safariAutoClose });
+        const render = (body, enabled, safariAutoClose) => renderX(page, body, {
+            enable_video_tools: enabled, enable_escape_back: enabled, close_video_panel_on_safari_open: safariAutoClose,
+        });
         const off = await render(html, false);
         assert.deepEqual(off, {}, 'All features disabled must pass the response through');
         const rewritten = (await render(html, true)).body;
@@ -233,6 +222,34 @@ module.exports = async function checkVideoTools(browser, engine, width) {
         await page.evaluate(() => history.pushState({}, '', '/home'));
         await dialog.waitFor({ state: 'hidden' });
         assert(shellRequests >= 1, 'Metadata fallback never exercised');
+        await page.route('https://api.x.com/**', route => {
+            const id = new URL(route.request().url()).pathname.split('/')[2];
+            return route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { data: { result: tweet(id, [video(id, 'media-' + id)]) } } });
+        });
+        await page.route('https://api.x.com.example.org/**', route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: tweet('950', [video('950', 'fake')]) }));
+        const count = await page.evaluate(() => window.__stashXVideos.diagnostics().postsWithMedia);
+        await page.evaluate(async () => {
+            await fetch('https://api.x.com.example.org/graphql/950/HomeTimeline');
+            await fetch('https://api.x.com/other/951/HomeTimeline');
+            await fetch(new Request('https://api.x.com/graphql/952/HomeTimeline', { method: 'POST' }));
+            await new Promise((resolve, reject) => {
+                const request = new XMLHttpRequest();
+                request.open('GET', 'https://api.x.com/graphql/953/TweetDetail');
+                request.responseType = 'json';
+                request.onload = resolve; request.onerror = reject; request.send();
+            });
+            for (const id of ['952', '953']) {
+                document.body.insertAdjacentHTML('beforeend', '<div role="article"><a class="pointer-events-none" href="/u/status/' + id + '"></a><article role="none" id="post-' + id + '"><div class="group/slides"><div><video></video></div><button>Next</button></div><p>Footer</p></article></div>');
+            }
+        });
+        for (const id of ['952', '953']) {
+            await entry(id).click();
+            await address.waitFor();
+            assert.equal(await address.inputValue(), high, 'Modern API did not supply MP4');
+            assert.equal(await entry(id).evaluate(button => !!button.getRootNode().host.closest('[class~="group/slides"]')), false);
+            await close();
+        }
+        assert.equal(await page.evaluate(() => window.__stashXVideos.diagnostics().postsWithMedia), count + 2);
         await page.evaluate(() => { window.__stashXBlocker.destroy(); window.__stashXVideos.destroy(); });
         assert.equal(await page.locator('[data-stash-x-video]:not(script)').count(), 0, 'Cleanup left video controls or panel behind');
         assert.equal(await page.evaluate(() => !!window.__stashXVideos), false);

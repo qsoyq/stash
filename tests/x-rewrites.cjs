@@ -1,6 +1,6 @@
 // Run with: node tests/x-rewrites.cjs (requires Ruby YAML and jq).
 const { execFileSync } = require('node:child_process');
-const { readFileSync } = require('node:fs');
+const { source, xFunctions } = require('./x-helpers.js');
 const assert = require('node:assert/strict');
 const override = JSON.parse(execFileSync('ruby', ['-r', 'yaml', '-r', 'json', '-e', 'puts JSON.generate(YAML.load_file(ARGV[0]))', 'override/ad/x.stoverride'], { encoding: 'utf8' }));
 const defaults = Object.fromEntries(Object.entries(override.arguments).map(([key, value]) => [key, value.default]));
@@ -10,15 +10,22 @@ function expand(text, values = defaults) {
         return json ? JSON.stringify(values[key]) : String(values[key]);
     });
 }
-const source = readFileSync('script/ad/x.js', 'utf8');
-const diagnosticUrl = source.match(/const LAYOUT_DIAGNOSTICS_URL = '([^']+)'/)?.[1];
-assert.equal(diagnosticUrl, override['script-providers'].x.url.replace('/script/ad/x.js', '/script/browser/layout-diagnostics.js'), 'Indirect diagnostic resource uses a different branch');
-const parser = source.slice(source.indexOf('function getXOptions()'), source.indexOf('function removeAdsCode('));
-const scriptDefaults = new Function(`${parser}; return getXOptions();`)();
+const { getXOptions, nextScrollState, LAYOUT_DIAGNOSTICS_URL, X_SCRIPT_VERSION } = xFunctions(source);
+const provider = override['script-providers'].x.url;
+assert.match(provider, /^https:\/\/raw\.githubusercontent\.com\/qsoyq\/stash\/.+\/script\/ad\/x\.js(?:\?v=\d{8}\.\d+)?$/);
+assert.equal(LAYOUT_DIAGNOSTICS_URL, provider.replace('/script/ad/x.js', '/script/browser/layout-diagnostics.js'), 'Indirect diagnostic resource uses a different branch');
+assert.match(X_SCRIPT_VERSION, /^\d{8}\.\d+$/);
+if (new URL(provider).pathname === '/qsoyq/stash/main/script/ad/x.js') {
+    assert.equal(override.category, 'ad', 'Production override must restore its category');
+    assert.equal(new URL(provider).search, '', 'Production provider must drop the test cache parameter');
+} else if (new URL(provider).search) {
+    assert.equal(new URL(provider).searchParams.get('v'), X_SCRIPT_VERSION);
+}
+const scriptDefaults = getXOptions();
 // New override installations use system sharing; scripts without the parameter
 // retain browser downloads for compatibility with older overrides.
 assert.deepEqual(JSON.parse(expand(override.http.script[0].argument)), { ...scriptDefaults, video_save_method: 'system_share' }, 'Override defaults must enable system sharing without changing legacy script fallbacks');
-const parseOptions = new Function('$argument', `${parser}; return getXOptions();`);
+const parseOptions = getXOptions;
 assert.equal(parseOptions(expand(override.http.script[0].argument)).video_save_method, 'system_share', 'Override default must reach the script');
 assert.equal(parseOptions(expand(override.http.script[0].argument, { ...defaults, video_save_method: 'browser' })).video_save_method, 'browser', 'Explicit browser download selection must be preserved');
 assert.equal(parseOptions(expand(override.http.script[0].argument)).close_video_panel_on_safari_open, true, 'Safari auto-close must default to on');
@@ -36,32 +43,83 @@ assert.equal(parseOptions('{}').enable_share_menu_download, false, 'Older overri
 for (const value of ['true', 1, null]) assert.equal(parseOptions(JSON.stringify({ enable_share_menu_download: value })).enable_share_menu_download, false, 'Invalid menu parameter must use its default');
 assert.equal(parseOptions('{"enable_share_menu_download":true,"enable_video_tools":false}').enable_share_menu_download, true);
 assert.equal(parseOptions('{"enable_share_menu_download":true,"enable_video_tools":false}').enable_video_tools, false, 'Menu setting must preserve an explicit false toolbar setting');
-for (const [key, declaration] of Object.entries(override.arguments)) {
-    if (declaration.type === 'switch') assert.equal(typeof declaration.default, 'boolean');
-    if (declaration.type === 'select') assert(declaration.options.some(option => option.value === declaration.default));
+const script = override.http.script[0];
+const htmlURL = new RegExp(script.match);
+assert(htmlURL.test('https://x.com/search?q=example'));
+const rules = override.http['body-rewrite'];
+for (const url of ['https://x-com/home', 'https://other.invalid/?next=https://x.com/home', 'https://api.x.com/graphql/q/TweetDetail']) {
+    assert(!htmlURL.test(url), 'HTML rule matched unrelated URL');
 }
+for (const url of ['https://x.com/i/api/graphql/id/HomeTimelineSettings', 'https://api.x.com/graphql/id/SearchTimelineExtra',
+    'https://other.invalid/?next=https://api.x.com/graphql/q/TweetDetail', 'https://api.x.com/not/graphql/q/TweetDetail']) {
+    assert(!rules.some(raw => new RegExp(raw.split(' ')[0]).test(url)), 'Unrelated GraphQL operation matched');
+}
+const [versions, location, blank, ...items] = override.desc.split('\n');
+assert.match(versions, /Stash 5\.0\+/);
+assert.match(location, /覆写详情 → 参数.*刷新/);
+assert.equal(blank, '');
+assert.equal(items.length, Object.keys(defaults).length);
+for (const [i, [key, declaration]] of Object.entries(override.arguments).entries()) {
+    const { type, default: value, minimum, maximum, options } = declaration;
+    const title = declaration.title.split(' · ').at(-1);
+    let label, samples;
+    if (type === 'switch') {
+        assert.equal(typeof value, 'boolean');
+        label = value ? '开' : '关';
+        samples = [true, false];
+    } else if (type === 'input') {
+        assert.equal(declaration['value-type'], 'integer');
+        assert([minimum, value, maximum].every(Number.isInteger) && minimum <= value && value <= maximum);
+        label = ' ' + value + '%';
+        samples = [minimum, maximum];
+        for (const invalid of [minimum - 1, maximum + 1, value + 0.5, String(value)]) {
+            assert.equal(parseOptions(JSON.stringify({ [key]: invalid }))[key], value, key);
+        }
+    } else {
+        assert.equal(type, 'select');
+        samples = options.map(option => option.value);
+        assert(samples.includes(value));
+        label = options.find(option => option.value === value).label.split('（')[0];
+    }
+    assert(items[i].startsWith(`${i + 1}. ${title}（默认${label}）`), key + ' description or default out of sync');
+    const binding = '${args.' + key + '|json}';
+    assert.equal(rules.some(rule => rule.includes(binding)), ['block_ads_and_recommendations', 'hide_new_tweets_alert'].includes(key));
+    assert.equal(override.http['header-rewrite'].some(rule => rule.includes('${args.' + key + '}')), key === 'csp_policy');
+    if (['hide_new_tweets_alert', 'csp_policy'].includes(key)) {
+        assert(!script.argument.includes(binding));
+        continue;
+    }
+    assert(script.argument.includes(`"${key}":${binding}`));
+    for (const sample of samples) assert.equal(parseOptions(expand(script.argument, { ...defaults, [key]: sample }))[key], sample, key);
+}
+console.log(`PASS: ${items.length} parameter descriptions, types, defaults and bindings, provider versions and URL boundaries`);
 const entry = (id, component, promoted = false) => ({ entryId: id, content: { itemContent: promoted ? { promotedMetadata: {} } : {}, clientEventInfo: { component } } });
 const recommendations = ['for_you_pinned', 'community_to_join', 'suggest_who_to_subscribe', 'suggest_who_to_follow', 'premium-plus-upsell-prompt'];
 const home = { data: { home: { home_timeline_urt: { instructions: [
     { type: 'TimelineShowAlert', alertType: 'NewTweets' },
     { entries: [entry('normal', 'tweet'), entry('ad', 'tweet', true), ...recommendations.map(id => entry(id, id))] },
 ] } } } };
-const detail = { data: { nested: { entries: [
+const detail = { data: { threaded_conversation_with_injections_v2: { instructions: [{ type: 'TimelineAddEntries', entries: [
     { entryId: 'normal', content: { items: [{ item: { itemContent: {} } }] } },
     { entryId: 'ad', content: { items: [{ item: { itemContent: { promotedMetadata: {} } } }] } },
-] } } };
-const profile = { data: { nested: { entries: [entry('normal', 'tweet'), entry('follow', 'suggest_who_to_follow')] } } };
+] }] } } };
+const profile = { data: { user: { result: { timeline_v2: { timeline: { instructions: [
+    { entries: [entry('normal', 'tweet'), entry('follow', 'suggest_who_to_follow')] },
+] } } } } } };
 let passed = 0;
 function rewrite(operation, body, values = defaults) {
+    return rewriteUrl(`https://x.com/i/api/graphql/query/${operation}?variables=example`, body, values);
+}
+function rewriteUrl(url, body, values = defaults) {
     let result = body;
     let matched = 0;
     for (const raw of override.http['body-rewrite']) {
         const [pattern, expression] = expand(raw, values).split(' response-jq ');
-        if (!new RegExp(pattern).test(`https://x.com/i/api/graphql/query/${operation}?variables=example`)) continue;
+        if (!new RegExp(pattern).test(url)) continue;
         matched++;
         result = JSON.parse(execFileSync('jq', ['-c', expression], { input: JSON.stringify(result), encoding: 'utf8' }));
     }
-    assert(matched > 0, `No rule matched ${operation}`);
+    assert(matched > 0, `No rule matched ${url}`);
     return result;
 }
 for (const [operation, input] of [['HomeTimeline', home], ['HomeTimelineLatest', home], ['TweetDetail', detail], ['UserTweets', profile], ['UserTweetsAndReplies', profile]]) {
@@ -70,6 +128,45 @@ for (const [operation, input] of [['HomeTimeline', home], ['HomeTimelineLatest',
     assert.deepEqual(rewrite(operation, { data: {} }), { data: {} });
     passed += 2;
 }
+const modernUrl = 'https://api.x.com/graphql/query-id/HomeTimeline';
+const cursor = { entry_id: 'cursor', content: { __typename: 'TimelineTimelineCursor' } };
+const organic = { entry_id: 'post', content: { client_event_info: { component: 'for_you_phoenix_retrieval' }, content: { tweet_results: {} } } };
+const modernEntries = [cursor, organic,
+    { entry_id: 'ad', content: { client_event_info: { component: 'for_you_promoted' }, content: { promotedMetadata: {} } } },
+    { entry_id: 'metadata-only', content: { content: { promotedMetadata: {} } } },
+    { entry_id: 'component-only', content: { client_event_info: { component: 'for_you_promoted' } } },
+    { entry_id: 'follow', content: { client_event_info: { component: 'suggest_who_to_follow' } } },
+    entry('legacy-ad', 'tweet', true),
+];
+const modernAlert = { alert_type: 'NewTweets' };
+const timeline = (...instructions) => ({ data: { home: { home_timeline_urt: { instructions } } } });
+const modernHome = timeline(modernAlert, { entries: modernEntries });
+const filtered = { entries: [cursor, organic] };
+// The new Following operation puts Latest before Timeline. Its field is
+// aliased to the same home.home_timeline_urt as the For You response.
+const following = timeline(modernAlert, { entries: [
+    ...modernEntries, { entry_id: 'promoted-tweet-101', content: {} }, { entryId: 'promoted-tweet-102', content: {} },
+] });
+for (const operation of ['HomeLatestTimeline', 'HomeLatestTimelineQuery']) {
+    for (const base of ['https://api.x.com/graphql/', 'https://x.com/i/api/graphql/']) {
+        const url = base + 'query-id/' + operation;
+        assert.deepEqual(rewriteUrl(url, following), timeline(filtered));
+        assert.deepEqual(rewriteUrl(url + '?variables=example', following, { ...defaults, hide_new_tweets_alert: false }), timeline(modernAlert, filtered));
+        assert.deepEqual(rewriteUrl(url, following, { ...defaults, block_ads_and_recommendations: false }), timeline(following.data.home.home_timeline_urt.instructions[1]));
+        assert.deepEqual(rewriteUrl(url, following, { ...defaults, block_ads_and_recommendations: false, hide_new_tweets_alert: false }), following);
+        passed += 4;
+    }
+}
+assert.deepEqual(rewriteUrl(modernUrl, modernHome), timeline(filtered));
+assert.deepEqual(rewriteUrl(modernUrl + '?variables=example', modernHome, { ...defaults, hide_new_tweets_alert: false }), timeline(modernAlert, filtered));
+assert.deepEqual(rewriteUrl(modernUrl, modernHome, { ...defaults, block_ads_and_recommendations: false }), timeline({ entries: modernEntries }));
+assert.deepEqual(rewriteUrl(modernUrl, modernHome, { ...defaults, hide_new_tweets_alert: false, block_ads_and_recommendations: false }), modernHome);
+assert.deepEqual(rewrite('HomeTimeline', modernHome), timeline(filtered));
+assert.deepEqual(rewriteUrl(modernUrl, home), rewrite('HomeTimeline', home));
+for (const field of ['mitm', 'force-http-engine']) {
+    for (const host of ['x.com', 'api.x.com']) assert(override.http[field].includes(host));
+}
+passed += 10;
 const homeResult = rewrite('HomeTimeline', home).data.home.home_timeline_urt.instructions;
 assert.equal(homeResult.length, 1);
 assert.deepEqual(homeResult[0].entries.map(item => item.entryId), ['normal']);
@@ -80,8 +177,96 @@ const keepRecommendations = rewrite('HomeTimeline', home, { ...defaults, block_a
 assert.equal(keepRecommendations.length, 1);
 assert.equal(keepRecommendations[0].entries.length, 7);
 for (const [operation, input] of [['TweetDetail', detail], ['UserTweets', profile], ['UserTweetsAndReplies', profile]]) {
-    assert.deepEqual(rewrite(operation, input).data.nested.entries.map(item => item.entryId), ['normal']);
+    const result = rewrite(operation, input).data;
+    const feed = result.threaded_conversation_with_injections_v2 || result.user.result.timeline_v2.timeline;
+    assert.deepEqual(feed.instructions[0].entries.map(item => item.entryId), ['normal']);
     passed++;
+}
+const reply = { item: { content: { tweet_results: { quoted_status_result: { promotedMetadata: {} } } } } };
+const adReply = { item: { content: { promotedMetadata: {} } } };
+const legacyAdReply = detail.data.threaded_conversation_with_injections_v2.instructions[0].entries[1].content.items[0];
+const thread = (...items) => ({ entry_id: 'thread', content: { __typename: 'TimelineTimelineModule', items } });
+const page = entries => ({ data: { timeline: { instructions: [{ entries }] } } });
+const mixedPage = page([...modernEntries, thread(adReply, reply, legacyAdReply), thread(adReply), thread()]);
+const cleanPage = page([cursor, organic, thread(reply), thread()]);
+// Explore loads a segmented feed first, then requests individual timelines.
+// Preserve search results, navigation metadata and quoted posts in both forms.
+const explore = entries => ({ data: { explore_page: { initial_timeline: { timeline: { instructions: [{ entries }] } }, timelines: [{ id: 'news' }] } } });
+const search = entries => ({ data: { search_by_raw_query: { search_timeline: { timeline: { instructions: [{ entries }] } } } } });
+for (const [operation, response] of [['explorePageQuery', explore], ['genericTimelineQuery', page], ['exploreSidebarQuery', page], ['SearchByRawQuery', search], ['SearchTimeline', search]]) {
+    const url = 'https://api.x.com/graphql/query-id/' + operation;
+    const withAds = response([...modernEntries, { entry_id: 'promoted-tweet-1', content: {} },
+        thread({ entry_id: 'promoted-tweet-2', item: {} }, adReply, reply), thread(legacyAdReply)]);
+    const clean = response([cursor, organic, thread(reply)]);
+    assert.deepEqual(rewriteUrl(url, withAds), clean);
+    assert.deepEqual(rewriteUrl(url + '?variables=example', clean), clean);
+    assert.deepEqual(rewriteUrl(url, withAds, { ...defaults, block_ads_and_recommendations: false }), withAds);
+    passed += 3;
+}
+for (const operation of ['TweetDetail', 'UserTweets', 'UserTweetsAndReplies']) {
+    for (const base of ['https://api.x.com/graphql/', 'https://x.com/i/api/graphql/']) {
+        const url = base + 'query-id/' + operation;
+        assert.deepEqual(rewriteUrl(url, mixedPage), cleanPage);
+        assert.deepEqual(rewriteUrl(url + '?variables=example', mixedPage, { ...defaults, block_ads_and_recommendations: false }), mixedPage);
+        assert.deepEqual(rewriteUrl(url, cleanPage), cleanPage);
+        assert.deepEqual(rewriteUrl(url, { data: null }), { data: null });
+        passed += 4;
+    }
+}
+// Exercise the same ad shapes in both generations of each timeline. Neither
+// a quoted post's metadata nor another object's entries make it an ad unit.
+const ad = { entry_id: 'promoted-tweet-3', content: {} };
+const itemAd = { entryId: 'promoted-tweet-4', item: {} };
+const suggestion = entry('home-only', 'community_to_join');
+const unknown = { type: 'TimelineFutureInstruction', entries: [ad], entry: ad, moduleItems: [itemAd], alert_type: 'NewTweets' };
+const replaceCursor = { __typename: 'TimelineReplaceEntry', entry_id_to_replace: ad.entry_id, entry: cursor };
+const inputInstructions = [
+    { __typename: 'TimelineAddEntries', entries: [cursor, ad, thread(legacyAdReply, reply, itemAd, adReply), suggestion, organic, thread(adReply)] },
+    { type: 'TimelineAddEntries', entries: [{ content: { item_content: { promoted_metadata: {} } } }, null, { content: 3 }] },
+    { __typename: 'TimelineAddToModule', module_entry_id: 'module', module_items: [adReply, reply, itemAd] },
+    { type: 'TimelineAddToModule', moduleItems: [legacyAdReply, reply] },
+    { type: 'TimelineAddToModule', moduleItems: [legacyAdReply] },
+    { __typename: 'TimelineReplaceEntry', entry_id_to_replace: 'cursor', entry: ad },
+    { type: 'TimelineReplaceEntry', entryIdToReplace: 'thread', entry: thread(reply, adReply) },
+    { type: 'TimelinePinEntry', entry: ad }, { type: 'TimelinePinEntry', entry: organic },
+    { __typename: 'TimelineAddToThread', conversation_thread: thread(itemAd, reply) },
+    { type: 'TimelineAddToThread', conversationThread: thread(adReply) },
+    replaceCursor, unknown, { type: 'TimelineAddEntries', entries: 'unexpected' }, null,
+];
+const expectedInstructions = homeFeed => [
+    { __typename: 'TimelineAddEntries', entries: [cursor, thread(reply), ...(homeFeed ? [] : [suggestion]), organic] },
+    { type: 'TimelineAddEntries', entries: [null, { content: 3 }] },
+    { __typename: 'TimelineAddToModule', module_entry_id: 'module', module_items: [reply] },
+    { type: 'TimelineAddToModule', moduleItems: [reply] },
+    { type: 'TimelineReplaceEntry', entryIdToReplace: 'thread', entry: thread(reply) },
+    { type: 'TimelinePinEntry', entry: organic },
+    { __typename: 'TimelineAddToThread', conversation_thread: thread(reply) },
+    replaceCursor, unknown, { type: 'TimelineAddEntries', entries: 'unexpected' }, null,
+];
+for (const [operation, wrap] of [
+    ['HomeTimeline', instructions => timeline(...instructions)],
+    ['HomeLatestTimelineQuery', instructions => timeline(...instructions)],
+    ['TweetDetail', instructions => ({ data: { threaded_conversation_with_injections_v2: { instructions } } })],
+    ['UserTweets', instructions => ({ data: { user: { result: { timeline: { timeline: { instructions } } } } } })],
+    ['explorePageQuery', instructions => ({ data: { explore_page: { page_body: {
+        initial_timeline: { timeline: { timeline: { instructions } } }, timelines: [{ id: 'news' }],
+    } } } })],
+    ['exploreSidebarQuery', instructions => ({ data: { explore_sidebar: { timeline: { instructions } } } })],
+    ['genericTimelineQuery', instructions => ({ data: { timeline: { timeline: { instructions } } } })],
+    ['UserTweetsAndReplies', instructions => ({ data: { user_result: { result: { timeline_v2: { timeline: { instructions } } } } } })],
+    ['SearchTimeline', instructions => ({ data: { search_by_raw_query: { search_timeline: { timeline: { instructions } } } } })],
+]) {
+    const payload = instructions => {
+        const response = wrap(instructions);
+        response.data.unrelated = { entries: [ad], instructions: [{ entries: [ad] }] };
+        return response;
+    };
+    const original = payload(inputInstructions);
+    const expected = payload(expectedInstructions(operation.startsWith('Home')));
+    assert.deepEqual(rewrite(operation, original), expected, operation);
+    assert.deepEqual(rewrite(operation, expected), expected, operation + ' idempotence');
+    assert.deepEqual(rewrite(operation, original, { ...defaults, block_ads_and_recommendations: false }), original);
+    passed += 3;
 }
 const header = override.http['header-rewrite'][0];
 assert(new RegExp(expand(header).split(' ')[0]).test('https://x.com/home'));
@@ -89,8 +274,6 @@ assert(!new RegExp(expand(header, { ...defaults, csp_policy: '^$' }).split(' ')[
 console.log(`PASS: ${passed + 18} rewrite, parameter-binding and CSP checks`);
 
 // Exercise the pure direction decision used by the injected runtime.
-const decisionSource = source.slice(source.indexOf('    function nextScrollState('), source.indexOf('    function notificationBadges('));
-const nextScrollState = new Function(`${decisionSource}; return nextScrollState;`)();
 const initial = () => ({ lastY: 0, distance: 0, direction: 0, collapsed: false });
 let scroll = initial();
 for (const y of [100, 104, 107]) scroll = nextScrollState(scroll, y);

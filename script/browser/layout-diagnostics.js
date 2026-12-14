@@ -122,6 +122,8 @@ function startLayoutDiagnostics(config) {
                 documentTop: Math.round(document.scrollingElement?.scrollTop || 0),
             },
             options,
+            ...(site === 'x' && typeof config.scriptVersion === 'string' && /^\d{8}\.\d{1,4}$/.test(config.scriptVersion)
+                ? { scriptVersion: config.scriptVersion } : {}),
             ...(site === 'x' ? { videoTools: {
                 bootstrapPresent: !!document.querySelector('script[data-stash-x-video="bootstrap"]'),
                 runtimePresent: !!window.__stashXVideos,

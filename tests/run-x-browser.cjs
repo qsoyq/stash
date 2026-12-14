@@ -4,7 +4,7 @@ const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { chromium, webkit } = require('playwright');
 const root = path.resolve(__dirname, '..');
-const files = ['x-options.html', 'x-scroll-navigation.html', 'x-runtime.html', 'x-double-tap.html'];
+const files = ['x-options.html', 'x-scroll-navigation.html', 'x-runtime.html', 'x-double-tap.html', 'layout-diagnostics.html'];
 const server = http.createServer(async (request, response) => {
     try {
         const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
@@ -164,6 +164,7 @@ async function checkHomeNavigation(browser, engine, address, touch) {
         for (const engine of [chromium, webkit]) {
             const browser = await engine.launch();
             try {
+                await require('./x-lifecycle.cjs')(browser, engine);
                 for (const width of [390, 1440]) {
                     for (const file of files) {
                         const page = await browser.newPage({ viewport: { width, height: 900 } });
