@@ -180,7 +180,8 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     const needsUpdates = preloadPhotos || Object.entries(options).some(([key, value]) =>
         !['enable_escape_back', 'enable_double_tap_back', 'preload_carousel_images'].includes(key) && value === true)
     // The desktop rail can be present below the custom column width breakpoint.
-    const rail = "[class~='group/app-frame'] div[class*='--x-sidebar-expanded']:has(nav > a[href='/home'])"
+    const railContainer = "[class~='group/app-frame'] div[class*='--x-sidebar-expanded']"
+    const rail = `${railContainer}:has(nav > a[href='/home'])`
     const desktopRail = `:is(${rail}, header[role='banner']:has(nav a[href='/home']):not(:has([data-testid='BottomBar'])))`
     const dock = "[data-slot='xds-dock-window']"
     const navLink = selector => `header a:is(${selector}), ${rail} nav > a:is(${selector})`
@@ -188,7 +189,8 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     // X renders the composer before the tablist is hydrated. Identify it independently.
     const homeComposer = "div:has(> form input[type='file'][accept*='image/'][accept*='video/'])"
     const simpleRules = [
-        ['hide_desktop_sidebar', desktopRail],
+        // The named rail stays mounted while X replaces its navigation links.
+        ['hide_desktop_sidebar', `${desktopRail}, ${railContainer}:has(> [class~='[container-name:rail]'])`],
         ['hide_desktop_post_button', `${desktopRail} :is(a[href='/compose/post'], a[href='/compose/tweet'], [data-testid='SideNav_NewTweet_Button'])`],
         ['hide_chat_drawer', "[data-testid='chat-drawer-main']"],
         ['hide_nav_grok', navLink("[aria-label='Grok'], [href='/i/grok']")],
@@ -2521,7 +2523,7 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261214.11'
+const X_SCRIPT_VERSION = '20261215.1'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
 
 async function loadLayoutDiagnosticsSource() {

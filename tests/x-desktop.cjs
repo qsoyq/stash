@@ -16,8 +16,11 @@ const html = `<!doctype html><style>
         aside { display: none }
     }
 </style><div class="group/app-frame frame"><div class="grid outer grid-cols-[auto_minmax(0,var(--x-main-column-width))]">
-    <nav>Home</nav><div class="grid inner grid-cols-[var(--x-main-column-width)]">
-    <main class="max-w-(--x-main-column-width)">Timeline</main><aside>Search</aside>
+    <div class="hidden sm:block"><div class="sticky w-(--x-sidebar-expanded)">
+        <div class="[container-name:rail]"><nav><a href="/home">Home</a></nav></div>
+        <button id="account">Account</button>
+    </div></div><div class="grid inner col-start-2 grid-cols-[var(--x-main-column-width)]">
+    <main class="max-w-(--x-main-column-width)"><div class="w-(--x-sidebar-expanded)">Timeline</div></main><aside>Search</aside>
 </div></div></div>`;
 
 module.exports = async function checkDesktop(browser, engine) {
@@ -84,6 +87,26 @@ module.exports = async function checkDesktop(browser, engine) {
         await page.locator('aside').evaluate(el => el.remove());
         await checkBounds(true);
         assert.equal(await page.locator('main').evaluate(el => el.offsetWidth), 600);
+        // The desktop rail survives link replacement during route changes.
+        for (const hide_bottom_bar_on_scroll of [false, true]) {
+            await load({ hide_bottom_bar: true, hide_bottom_bar_on_scroll, enable_custom_layout: true });
+            const checkHidden = async () => {
+                assert.equal(await page.locator('#account').isVisible(), false, 'The entire rail must stay hidden');
+                assert(await page.locator('main div').isVisible(), 'A width variable alone does not identify a rail');
+                assert.deepEqual(await columns(), [936, 344], 'Full hiding must free the left track');
+            };
+            await checkHidden();
+            await page.locator('nav').evaluate(nav => nav.replaceChildren());
+            await checkHidden();
+            await page.locator('nav').evaluate(nav => { nav.innerHTML = '<div><a href="/home">Home</a></div>'; });
+            await checkHidden();
+            await page.setViewportSize({ width: 900, height: 900 });
+            assert.equal(await page.locator('nav a').isVisible(), false, 'Keep narrow desktop navigation hidden');
+            await page.setViewportSize({ width: 1440, height: 900 });
+            await page.evaluate(() => window.__stashXBlocker.destroy());
+            assert(await page.locator('#account').isVisible());
+            assert.deepEqual(await columns(), [600, 424], 'Restore the original left track');
+        }
         assert.deepEqual(errors, []);
         console.log(engine.name() + ': PASS desktop column widths, sidebar collapse, route change and cleanup');
     } finally { await page.close(); }
