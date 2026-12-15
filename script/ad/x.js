@@ -2522,7 +2522,7 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
 }
 
 const X_SCRIPT_VERSION = '20261214.11'
-const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/browser/layout-diagnostics.js?v=20261214.11'
+const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
 
 async function loadLayoutDiagnosticsSource() {
     try {

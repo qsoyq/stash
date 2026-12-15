@@ -42,6 +42,7 @@ desc: |-
     37. 图片文件（默认开）：在帖子图片区域下方选择全部或部分原图保存，也可复制单张原图地址；引用帖独立处理，不包含视频封面
     38. 图片保存方式（默认系统分享）：所选图片一次交给系统分享面板，iPhone 可尝试存储到相册；不支持时提供浏览器下载，也可选择逐张浏览器下载
     39. 预加载轮播图片（仅移动端）（默认开）：多图轮播进入屏幕时加载整组预览图，减少左滑等待，会增加流量
+category: ad
 icon: https://raw.githubusercontent.com/qsoyq/icons/main/assets/icon/x.png
 arguments-version: 1
 arguments:
@@ -278,5 +279,5 @@ http:
             debug: false
 script-providers:
     x:
-        url: https://raw.githubusercontent.com/qsoyq/stash/fix/x-desktop-sidebar-width/script/ad/x.js?v=20261214.11
+        url: https://raw.githubusercontent.com/qsoyq/stash/main/script/ad/x.js
         interval: 86400
