@@ -7,8 +7,10 @@ const html = `<!doctype html><style>
     .frame { --x-main-column-width: 600px; max-width: 1024px; margin: auto; overflow-x: clip }
     .grid { display: grid; min-width: 0; grid-template-columns: var(--x-main-column-width) minmax(0, 1fr) }
     .outer { grid-template-columns: auto 1fr; justify-content: center }
-    nav { width: 72px }
-    @media (min-width: 1280px) { .frame { max-width: 1280px } nav { width: 256px } }
+    /* Size the whole rail so platform button fonts cannot widen the grid track. */
+    #rail { width: 72px }
+    #account { max-width: 100% }
+    @media (min-width: 1280px) { .frame { max-width: 1280px } #rail { width: 256px } }
     main { min-width: 0; max-width: var(--x-main-column-width) }
     @media (max-width: 1023px) {
         .outer { grid-template-columns: auto minmax(0, var(--x-main-column-width)) }
@@ -16,7 +18,7 @@ const html = `<!doctype html><style>
         aside { display: none }
     }
 </style><div class="group/app-frame frame"><div class="grid outer grid-cols-[auto_minmax(0,var(--x-main-column-width))]">
-    <div class="hidden sm:block"><div class="sticky w-(--x-sidebar-expanded)">
+    <div class="hidden sm:block"><div id="rail" class="sticky w-(--x-sidebar-expanded)">
         <div class="[container-name:rail]"><nav><a href="/home">Home</a></nav></div>
         <button id="account">Account</button>
     </div></div><div class="grid inner col-start-2 grid-cols-[var(--x-main-column-width)]">
