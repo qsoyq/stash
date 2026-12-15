@@ -161,7 +161,9 @@ if (!new URL(location.href).searchParams.has('fixture')) {
         const column = doc.querySelector('[data-testid="primaryColumn"]');
         const sidebar = doc.querySelector('[data-testid="sidebarColumn"]');
         sidebar.remove();
-        column.style.transform = 'translateY(3px)';
+        // Force a fractional offset that CSSOM rounds when serializing translateX.
+        column.style.width = '601.109375px';
+        column.style.setProperty('transform', 'translateY(3px)', 'important');
         await start({ center_primary_column: true });
         // This frame is mobile; a separate desktop viewport exercises centering below.
         frame.style.width = '1100px';
@@ -182,6 +184,8 @@ if (!new URL(location.href).searchParams.has('fixture')) {
         assert(rects === beforeMeasure.rects, 'Timeline text change caused horizontal layout measurement');
         win.__stashXBlocker.destroy();
         assert(column.style.transform === 'translateY(3px)', 'Destroy did not restore site transform');
+        assert(column.style.getPropertyPriority('transform') === 'important', 'Destroy lost site transform priority');
+        column.style.removeProperty('width');
         frame.style.width = '390px';
         await wait(120);
 

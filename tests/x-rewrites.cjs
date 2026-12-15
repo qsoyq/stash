@@ -10,7 +10,7 @@ function expand(text, values = defaults) {
         return json ? JSON.stringify(values[key]) : String(values[key]);
     });
 }
-const { getXOptions, nextScrollState, LAYOUT_DIAGNOSTICS_URL, X_SCRIPT_VERSION } = xFunctions(source);
+const { getXOptions, splitXOptions, nextScrollState, LAYOUT_DIAGNOSTICS_URL, X_SCRIPT_VERSION } = xFunctions(source);
 const provider = override['script-providers'].x.url;
 assert.match(provider, /^https:\/\/raw\.githubusercontent\.com\/qsoyq\/stash\/.+\/script\/ad\/x\.js(?:\?v=\d{8}\.\d+)?$/);
 assert.equal(LAYOUT_DIAGNOSTICS_URL, provider.replace('/script/ad/x.js', '/script/browser/layout-diagnostics.js'), 'Indirect diagnostic resource uses a different branch');
@@ -22,9 +22,19 @@ if (new URL(provider).pathname === '/qsoyq/stash/main/script/ad/x.js') {
     assert.equal(new URL(provider).searchParams.get('v'), X_SCRIPT_VERSION);
 }
 const scriptDefaults = getXOptions();
-// New override installations use system sharing; scripts without the parameter
-// retain browser downloads for compatibility with older overrides.
-assert.deepEqual(JSON.parse(expand(override.http.script[0].argument)), { ...scriptDefaults, video_save_method: 'system_share' }, 'Override defaults must enable system sharing without changing legacy script fallbacks');
+const switches = Object.keys(defaults).filter(key => override.arguments[key].type === 'switch');
+assert.deepEqual(switches.filter(key => defaults[key] === false), ['hide_bottom_bar', 'enable_layout_diagnostics']);
+// Keep legacy behavior when older overrides omit these keys.
+const newlyEnabled = [
+    'hide_show_posts_prompt', 'hide_nav_notifications', 'hide_nav_messages', 'hide_notification_badge',
+    'enable_double_tap_back', 'enable_share_menu_download', 'enable_image_tools', 'preload_carousel_images',
+];
+const expectedDefaults = { ...scriptDefaults, video_save_method: 'system_share' };
+for (const key of newlyEnabled) {
+    assert.equal(scriptDefaults[key], false, key);
+    expectedDefaults[key] = true;
+}
+assert.deepEqual(JSON.parse(expand(override.http.script[0].argument)), expectedDefaults);
 const parseOptions = getXOptions;
 assert.equal(parseOptions(expand(override.http.script[0].argument)).video_save_method, 'system_share', 'Override default must reach the script');
 assert.equal(parseOptions(expand(override.http.script[0].argument, { ...defaults, video_save_method: 'browser' })).video_save_method, 'browser', 'Explicit browser download selection must be preserved');
@@ -59,6 +69,22 @@ assert.match(versions, /Stash 5\.0\+/);
 assert.match(location, /覆写详情 → 参数.*刷新/);
 assert.equal(blank, '');
 assert.equal(items.length, Object.keys(defaults).length);
+const titlesWith = marker => Object.entries(override.arguments).filter(([, item]) => item.title.includes(marker)).map(([key]) => key);
+assert.deepEqual(titlesWith('仅移动端'), ['close_video_panel_on_safari_open', 'preload_carousel_images']);
+assert.deepEqual(titlesWith('仅桌面布局'), ['enable_custom_layout', 'home_width_vw', 'page_width_vw', 'center_primary_column']);
+const shared = ['hide_nav_grok', 'hide_bottom_bar', 'hide_bottom_bar_on_scroll', 'hide_floating_post_button'];
+assert.deepEqual(shared.map(key => defaults[key]), [true, false, true, true]);
+assert.deepEqual(titlesWith('导航栏 · '), [...shared, 'hide_nav_notifications', 'hide_nav_messages', 'hide_notification_badge']);
+const counterparts = ['hide_bottom_grok', 'hide_desktop_sidebar', 'hide_desktop_sidebar_on_scroll', 'hide_desktop_post_button'];
+for (const key of counterparts) {
+    assert(!Object.hasOwn(defaults, key), key + ' must not appear in the form');
+}
+for (let mask = 0; mask < 16; mask++) {
+    const values = { ...defaults };
+    shared.forEach((key, i) => { values[key] = !!(mask & (1 << i)); });
+    const { layout } = splitXOptions(parseOptions(expand(script.argument, values)));
+    counterparts.forEach((key, i) => assert.equal(layout[key], values[shared[i]], key + ' mask ' + mask));
+}
 for (const [i, [key, declaration]] of Object.entries(override.arguments).entries()) {
     const { type, default: value, minimum, maximum, options } = declaration;
     const title = declaration.title.split(' · ').at(-1);

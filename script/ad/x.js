@@ -31,7 +31,6 @@ function getXOptions(argument) {
         hide_chat_drawer: true,
         hide_sidebar_trends: true,
         hide_nav_grok: true,
-        hide_bottom_grok: true,
         hide_nav_premium: true,
         hide_nav_verified_orgs: true,
         hide_nav_jobs: true,
@@ -61,6 +60,7 @@ function getXOptions(argument) {
         enable_share_menu_download: false,
         video_save_method: 'browser',
         enable_image_tools: false,
+        preload_carousel_images: false,
         image_save_method: 'system_share',
     }
     if (!argument) return options
@@ -81,6 +81,13 @@ function getXOptions(argument) {
             options[key] = supplied[key]
         }
     }
+    // Old overrides sent separate Grok flags and did not apply mobile defaults to the rail.
+    if (typeof supplied.hide_bottom_grok === 'boolean') {
+        options.hide_bottom_grok = supplied.hide_bottom_grok
+        for (const key of ['hide_desktop_sidebar', 'hide_desktop_sidebar_on_scroll', 'hide_desktop_post_button']) {
+            options[key] = supplied[key] === true
+        }
+    }
     return options
 }
 
@@ -91,8 +98,15 @@ function getXNavigationSelectors() {
     const sidebarColumn = ":is([data-testid='sidebarColumn'], main[class*='--x-main-column-width'] + aside)"
     const mobileControls = "[class*='--x-bottom-bar-offset']"
     const mobileBottomBar = `${mobileControls} > nav[class~='row-start-2']`
+    const homeHeader = "header:is(.x-page-header-surface, [data-page-header])"
+    const classicRow = "[data-testid='primaryColumn'] > div > div"
+    // Only collapse the tab row. Its sticky parent also hosts the new-post prompt.
+    const classicList = "nav [data-testid='ScrollSnap-List'][role='tablist']"
+    const classicTabs = `${classicRow}:first-child > div:has(${classicList} [role='tab']):not(:has([data-testid='toolBar'], [role='textbox'], article, input, [role='search']))`
+    const classicComposer = `${classicRow}:not([role='dialog']):has([data-testid='tweetTextarea_0'][role='textbox']):has([data-testid='toolBar']):not(:has(article, [role='region'], [role='dialog'], [data-testid='cellInnerDiv']))`
     return {
-        legacyTopNav,
+        legacyTopNav, homeHeader, classicTabs, classicComposer,
+        timelineTabs: `main ${homeHeader} [role='tablist'], ${classicRow}:first-child ${classicList}:not([data-testid='toolBar'] *)`,
         primaryColumn, sidebarColumn, mobileControls,
         topNav: `${legacyTopNav}, ${mobileTopNav}`,
         mobileBottomBar,
@@ -154,26 +168,47 @@ function subscribeXRoute(callback) {
 
 // Injected after the body is available. All external helpers travel with the call.
 function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollState }) {
+    const { homeHeader, classicTabs, classicComposer } = navigation
     const { primaryColumn, sidebarColumn, mobileControls, legacyTopNav, topNav, mobileBottomBar, bottomBar } = navigation
     window.__stashXBlocker?.destroy()
     const hiddenClass = 'x-ad-hidden'
     const sidebarClass = 'x-ad-empty-sidebar'
     const autoHideBottomBar = options.hide_bottom_bar_on_scroll && !options.hide_bottom_bar
-    const needsUpdates = Object.entries(options).some(([key, value]) =>
-        !['enable_escape_back', 'enable_double_tap_back'].includes(key) && value === true)
+    const autoHideRail = options.hide_desktop_sidebar_on_scroll && !options.hide_desktop_sidebar
+    const autoHideNavigation = autoHideBottomBar || autoHideRail
+    const preloadPhotos = options.preload_carousel_images && window.matchMedia('(pointer: coarse)').matches && typeof IntersectionObserver === 'function'
+    const needsUpdates = preloadPhotos || Object.entries(options).some(([key, value]) =>
+        !['enable_escape_back', 'enable_double_tap_back', 'preload_carousel_images'].includes(key) && value === true)
+    // The desktop rail can be present below the custom column width breakpoint.
+    const rail = "[class~='group/app-frame'] div[class*='--x-sidebar-expanded']:has(nav > a[href='/home'])"
+    const desktopRail = `:is(${rail}, header[role='banner']:has(nav a[href='/home']):not(:has([data-testid='BottomBar'])))`
+    const dock = "[data-slot='xds-dock-window']"
+    const navLink = selector => `header a:is(${selector}), ${rail} nav > a:is(${selector})`
+    const post = ":is([role='article'], main[class*='--x-main-column-width'] article)"
+    // X renders the composer before the tablist is hydrated. Identify it independently.
+    const homeComposer = "div:has(> form input[type='file'][accept*='image/'][accept*='video/'])"
     const simpleRules = [
+        ['hide_desktop_sidebar', desktopRail],
+        ['hide_desktop_post_button', `${desktopRail} :is(a[href='/compose/post'], a[href='/compose/tweet'], [data-testid='SideNav_NewTweet_Button'])`],
         ['hide_chat_drawer', "[data-testid='chat-drawer-main']"],
-        ['hide_nav_grok', "header a[aria-label='Grok'], header a[href='/i/grok']"],
-        ['hide_nav_premium', "header a[aria-label='Premium'], header a[href='/i/premium_sign_up']"],
-        ['hide_nav_verified_orgs', "header a[aria-label='Verified Orgs'], header a[href='/i/verified-orgs-signup']"],
-        ['hide_nav_jobs', "header a[aria-label='Jobs'], header a[href='/jobs']"],
-        ['hide_account_menu', "header button:is([aria-label='Account menu'], [aria-label='账号菜单'], [aria-label='帳號選單']), header [data-testid='SideNav_AccountSwitcher_Button']"],
+        ['hide_nav_grok', navLink("[aria-label='Grok'], [href='/i/grok']")],
+        ['hide_nav_premium', navLink("[aria-label='Premium'], [href='/i/premium_sign_up']")],
+        ['hide_nav_verified_orgs', navLink("[aria-label='Verified Orgs'], [href='/i/verified-orgs-signup']")],
+        ['hide_nav_jobs', navLink("[aria-label='Jobs'], [href='/jobs'], [href='/i/jobs']")],
+        ['hide_account_menu', `:is(header, ${rail}) :is(button[aria-label='Account menu'], button[aria-label='账号菜单'], button[aria-label='帳號選單'], [data-testid='SideNav_AccountSwitcher_Button'])`],
+        ['hide_grok_drawer', `${dock}:has(> button[aria-expanded='false'][aria-label*='Grok'])`],
+        ['hide_chat_drawer', `${dock}:has(> button[aria-expanded='false']:is([aria-label='聊天'], [aria-label='Chat'], [aria-label='Messages'], [aria-label='私信']))`],
+        ['hide_home_composer', `html.x-ad-home-layout ${classicComposer}`],
+        ['hide_home_composer', `html.x-ad-home-layout main[class*='--x-main-column-width'] ${homeHeader} + ${homeComposer}`],
+        ['hide_sidebar_trends', "main[class*='--x-main-column-width'] + aside section:has(> a[href='/explore']):has(> div > section[aria-labelledby] > h2.sr-only):has(a[href^='/search?'])"],
         ['hide_floating_post_button', `[data-testid='FloatingActionButtonBase'], ${mobileControls}:has(> nav.row-start-2) > button.row-start-1.size-12:has(> svg)`],
         ['hide_grok_drawer', "[data-testid='GrokDrawer']"],
-        ['hide_grok_actions', "button[aria-label='Grok actions'], [role='article'] [class~='@container/post'] button:has(svg path[d^='m9.27 15.28 7.98-5.92'])"],
-        ['hide_translate_button', "button[aria-label='Translate post'], [role='article'] button:is([aria-label='翻译帖子'], [aria-label='翻譯貼文'], [aria-label='Translate Tweet'])"],
+        ['hide_grok_actions', `button[aria-label='Grok actions'], ${post} [class~='@container/post'] button:has(svg path[d^='m9.27 15.28 7.98-5.92'])`],
+        ['hide_translate_button', `button[aria-label='Translate post'], ${post} button:is([aria-label='翻译帖子'], [aria-label='翻譯貼文'], [aria-label='Translate Tweet'])`],
         ['hide_reply_permissions', "[data-testid='tweetReplyRestrictions'], [data-testid='reply-restrictions']"],
         ['hide_sidebar_trends', `${sidebarColumn} :is([data-testid='trend'], [data-testid='trends'])`],
+        ['block_ads_and_recommendations', `${sidebarColumn} section:has(> a:is([href='/i/connect_people'], [href^='/i/connect_people?']))`],
+        ['block_ads_and_recommendations', `${sidebarColumn} nav:has(a:is([href='/tos'], [href='https://x.com/tos'])):has(a:is([href='/privacy'], [href='https://x.com/privacy']))`],
         ['block_ads_and_recommendations', `${sidebarColumn} :is([data-testid='premium-signup'], [data-testid='super-upsell-UpsellCardRenderProperties'])`],
     ].filter(([key]) => options[key])
     const style = document.createElement('style')
@@ -186,7 +221,8 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         ${simpleRules.map(([, selector]) => `${selector} { display: none !important; }`).join('\n')}
         ${options.hide_top_nav ? `
         html.x-ad-hide-top-nav :is(${topNav}) { display: none !important; }
-        html.x-ad-hide-home-tabs main header.x-page-header-surface:has([role='tablist']):not(:has(input, [role='search'])) { display: none !important; }
+        html.x-ad-hide-home-tabs ${classicTabs},
+        html.x-ad-hide-home-tabs main ${homeHeader}:has([role='tablist'], [data-pinned-timeline]):not(:has(input, [role='search'])) { display: none !important; }
         @media (min-width: 1000px) { ${legacyTopNav} { display: none !important; } }
         ` : ''}
         ${options.hide_bottom_grok || options.hide_nav_notifications || options.hide_nav_messages ? `
@@ -195,6 +231,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             background-color: var(--x-fg-alpha-10, color-mix(in srgb, currentColor 10%, transparent)) !important;
         }
         ` : ''}
+        ${autoHideRail ? `html.x-ad-rail-collapsed ${desktopRail}:not(:focus-within) { visibility: hidden !important; }` : ''}
         ${autoHideBottomBar ? `
         .x-ad-bottom-bar-autohide { transition: transform 0.2s ease, opacity 0.2s ease !important; }
         .x-ad-bottom-bar-collapsed {
@@ -204,12 +241,24 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         }
         @media (prefers-reduced-motion: reduce) { .x-ad-bottom-bar-autohide { transition: none !important; } }
         ` : ''}
+        ${options.enable_custom_layout || options.center_primary_column ? `
+        @media (min-width: 1000px) {
+            /* Center the single track inside the space left by X's navigation rail. */
+            [class~='group/app-frame'] .grid.x-ad-single-column {
+                grid-template-columns: min(100%, var(--x-main-column-width, 100%)) !important;
+                justify-content: ${options.center_primary_column ? 'center' : 'start'} !important;
+            }
+        }` : ''}
         ${options.enable_custom_layout ? `
         @media (min-width: 1000px) {
             [class~='group/app-frame'] { --stash-column-width: ${options.page_width_vw}vw; }
             html.x-ad-home-layout [class~='group/app-frame'] { --stash-column-width: ${options.home_width_vw}vw; }
             [class~='group/app-frame'] .grid[class*='--x-main-column-width'] {
                 --x-main-column-width: var(--stash-column-width) !important;
+            }
+            /* The grid already excludes the left rail. Reserve space only for a visible right rail. */
+            [class~='group/app-frame'] .grid.x-ad-with-sidebar {
+                grid-template-columns: min(var(--stash-column-width), max(0px, 100% - 320px)) minmax(0, 1fr) !important;
             }
             main[class*='--x-main-column-width'] { --x-timeline-max-width: 100% !important; }
             div[data-testid='primaryColumn'] {
@@ -238,6 +287,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     let bottomBarTargets = new Set()
     let barNodes = []
     let centered = null
+    let layoutGrid = null
     let column = null
     let sidebar = null
     let destroyed = false
@@ -285,9 +335,15 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         }
         const article = target.closest("article, [role='article']")
         if (article) {
-            const permalink = Array.from(article.querySelectorAll('a[href]')).some(link =>
-                link.closest("article, [role='article']") === article && !link.parentElement.closest("[role='link'], [data-testid='quoteTweet']") && link.querySelector('time') &&
-                new URL(link.getAttribute('href'), window.location.href).pathname.replace(/\/$/, '') === current)
+            // Desktop detail timestamps can be plain active links without a time element.
+            const modernDetail = article.matches("main[class*='--x-main-column-width'] article:not([role])") &&
+                !article.parentElement.closest("article, [role='article']")
+            const permalink = Array.from(article.querySelectorAll('a[href]')).some(link => {
+                if (link.closest("article, [role='article']") !== article || link.parentElement.closest("[role='link'], [data-testid='quoteTweet'], [data-slot='embedded-tweet-frame']")) return false
+                if (!link.querySelector('time') && !(modernDetail && link.matches('span > a.x-link.active.text-secondary'))) return false
+                const url = new URL(link.getAttribute('href'), window.location.href)
+                return url.origin === new URL(window.location.href).origin && url.pathname.replace(/\/$/, '') === current
+            })
             return permalink ? article : null
         }
         // Unrecognized timeline cells may have React click handlers without a role.
@@ -383,7 +439,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             })
         }
         if (options.hide_bottom_grok && window.innerWidth < 1000) {
-            find(root, "nav a[href='/i/grok'], [data-testid='BottomBar'] a[href='/i/grok']").forEach(link => {
+            find(root, `:is(${bottomBar}) a[href='/i/grok']`).forEach(link => {
                 if (!link.closest('header, article')) hide(link.closest(mobileBottomBar) ? navigationItem(link) : link, 'bottom-grok')
             })
         }
@@ -414,7 +470,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             })
         }
         if (options.hide_translate_button) {
-            find(root, "[role='article'] article :is(button, [role='button'])").forEach(button => {
+            find(root, ":is([role='article'], main[class*='--x-main-column-width']) article :is(button, [role='button'])").forEach(button => {
                 if (!button.closest("[data-testid='tweetText'], .whitespace-pre-wrap") && ['Translate post', '翻译帖子', '翻譯貼文'].includes(button.textContent.trim())) hide(button, 'translate')
             })
         }
@@ -443,7 +499,52 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         }
     }
 
+    // Observe the whole strip: slides clipped horizontally never intersect until swiped.
+    const stripSelector = '[class~="group/slides"], [data-testid="ScrollSnap-List"]'
+    const photoSelector = ':is(a[href*="/photo/"], [data-testid="tweetPhoto"]) img[src^="https://pbs.twimg.com/media/"]'
+    const pendingStrips = new Set()
+    const eagerPhotos = new Set()
+    const stripObserver = preloadPhotos ? new IntersectionObserver(entries => {
+        if (paused || destroyed || document.visibilityState === 'hidden') return
+        for (const { target, isIntersecting } of entries) {
+            if (!isIntersecting || !pendingStrips.delete(target)) continue
+            stripObserver.unobserve(target)
+            if (!target.isConnected || !target.matches(stripSelector) || !target.closest('article, [role="article"]')) continue
+            const photos = target.querySelectorAll(photoSelector)
+            if (photos.length < 2) continue
+            for (const photo of photos) {
+                if (photo.loading !== 'lazy') continue
+                // Keep X's srcset, sizes and browser request priorities intact.
+                photo.loading = 'eager'
+                eagerPhotos.add(photo)
+            }
+        }
+    }) : null
+
+    function watchStrips(roots) {
+        for (const strip of pendingStrips) {
+            if (strip.isConnected) continue
+            stripObserver.unobserve(strip)
+            pendingStrips.delete(strip)
+        }
+        for (const photo of eagerPhotos) {
+            if (!photo.isConnected || photo.loading !== 'eager') eagerPhotos.delete(photo)
+        }
+        for (const root of roots) {
+            const strips = find(root, stripSelector)
+            const parent = root.parentElement?.closest(stripSelector)
+            if (parent) strips.push(parent)
+            for (const strip of strips) {
+                if (pendingStrips.has(strip) || !strip.closest('article, [role="article"]')) continue
+                if (!strip.querySelector(photoSelector + '[loading="lazy"]')) continue
+                pendingStrips.add(strip)
+                stripObserver.observe(strip)
+            }
+        }
+    }
+
     function reconcile(changedRoots) {
+        if (stripObserver) watchStrips(changedRoots)
         // A nested nav/cell update also invalidates its managed ancestors. Scan
         // those containers before replacing their reasons; scanning only the
         // descendant cannot rediscover a hidden card/container itself.
@@ -488,8 +589,15 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         centered = null
     }
 
+    function setLayoutGrid(grid, showSidebar) {
+        if (layoutGrid && layoutGrid !== grid) layoutGrid.classList.remove('x-ad-with-sidebar', 'x-ad-single-column')
+        layoutGrid = grid
+        if (!grid) return
+        setClass(grid, 'x-ad-with-sidebar', !!showSidebar && options.enable_custom_layout)
+        setClass(grid, 'x-ad-single-column', !showSidebar)
+    }
+
     function updateLayout() {
-        if (options.enable_custom_layout) setClass(document.documentElement, 'x-ad-home-layout', path.startsWith('/home'))
         if (options.hide_top_nav) {
             document.querySelectorAll("header[role='banner']").forEach(header => {
                 const hasNavigation = header.querySelector("nav, a, button, input, [data-testid='TopNavBar']") !== null
@@ -514,17 +622,24 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             sidebarTargets.add(sidebar)
         }
         const showSidebar = sidebar && !empty && window.getComputedStyle(sidebar).display !== 'none'
+        const grid = (options.enable_custom_layout || options.center_primary_column) &&
+            column?.matches("main[class*='--x-main-column-width']") && column.nextElementSibling === sidebar &&
+            column.parentElement.matches("[class~='group/app-frame'] .grid[class*='--x-main-column-width']") ? column.parentElement : null
+        setLayoutGrid(grid, showSidebar)
         if (centered && (centered.element !== column || column.style.getPropertyValue('transform') !== centered.applied)) restoreCenter()
-        if (!column || !options.center_primary_column || window.innerWidth < 1000 || showSidebar) restoreCenter()
+        if (!column || grid || !options.center_primary_column || window.innerWidth < 1000 || showSidebar) restoreCenter()
         else {
             if (!centered) centered = { element: column, original: column.style.getPropertyValue('transform'), priority: column.style.getPropertyPriority('transform'), offset: 0, applied: null }
             // Account for our previous translation instead of clearing it and forcing two layouts.
             const rect = column.getBoundingClientRect()
             const offset = (window.innerWidth - rect.width) / 2 - rect.left + centered.offset
             const applied = `translateX(${offset}px)${centered.original ? ` ${centered.original}` : ''}`
-            if (centered.applied !== applied) column.style.setProperty('transform', applied, 'important')
-            centered.offset = offset
-            centered.applied = applied
+            if (centered.applied === null || centered.offset !== offset) {
+                column.style.setProperty('transform', applied, 'important')
+                centered.offset = offset
+                // CSSOM may round fractional translations. Compare against its serialized value.
+                centered.applied = column.style.getPropertyValue('transform')
+            }
         }
         if (resizeObserver) {
             const elements = [column, column?.parentElement, sidebar].filter(Boolean)
@@ -584,7 +699,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         if (widthChanged) { layoutDirty = true; schedule() }
     }) : null
     function observe() {
-        observer?.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'href', 'aria-label', 'role', 'data-testid'] })
+        observer?.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'href', 'aria-label', 'role', 'data-testid', ...(preloadPhotos ? ['src', 'loading'] : [])] })
     }
 
     function schedule() {
@@ -601,14 +716,14 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
             const nextPath = new URL(window.location.href).pathname
             if (nextPath !== path) {
                 path = nextPath
-                syncTopNavPolicy()
+                syncRoutePolicy()
                 fullUpdate = layoutDirty = barsDirty = true
                 scrollState = { lastY: currentScrollY(), distance: 0, direction: 0, collapsed: false }
             }
             if (fullUpdate || domDirty || roots.size) reconcile(fullUpdate ? [document] : Array.from(roots))
             if (fullUpdate || layoutDirty) updateLayout()
             if (autoHideBottomBar && (fullUpdate || barsDirty)) refreshBars()
-            if (autoHideBottomBar && scrollDirty) {
+            if (autoHideNavigation && scrollDirty) {
                 const max = maxScrollY()
                 // Shrinking content can clamp the window's position without a user
                 // gesture. Do not interpret that clamp as an upward scroll.
@@ -616,8 +731,9 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
                 const next = nextScrollState(previous, currentScrollY())
                 const changed = next.collapsed !== scrollState.collapsed
                 scrollState = next
-                if (changed) renderBars()
+                if (changed && autoHideBottomBar) renderBars()
             }
+            if (autoHideRail) setClass(document.documentElement, 'x-ad-rail-collapsed', scrollState.collapsed)
             fullUpdate = layoutDirty = barsDirty = scrollDirty = domDirty = false
             roots.clear()
         } finally { observe() }
@@ -636,22 +752,26 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         listeners.push(() => target.removeEventListener(type, callback, settings))
     }
 
-    function syncTopNavPolicy() {
-        if (!options.hide_top_nav) return
+    function syncRoutePolicy() {
         const route = new URL(window.location.href).pathname
+        const home = route === '/' || route === '/home' || route === '/home/'
+        if (options.enable_custom_layout || options.hide_home_composer) setClass(document.documentElement, 'x-ad-home-layout', home)
+        if (!options.hide_top_nav) return
         setClass(document.documentElement, 'x-ad-hide-top-nav', !route.startsWith('/explore'))
-        setClass(document.documentElement, 'x-ad-hide-home-tabs', route === '/' || route === '/home' || route === '/home/')
+        setClass(document.documentElement, 'x-ad-hide-home-tabs', home)
     }
 
     function refresh() {
         if (destroyed) return
-        syncTopNavPolicy()
+        syncRoutePolicy()
         fullUpdate = layoutDirty = barsDirty = true
         schedule()
     }
 
     function pause() {
         paused = true
+        stripObserver?.disconnect()
+        pendingStrips.clear()
         if (frame !== null) window.cancelAnimationFrame(frame)
         frame = null
         observer?.disconnect()
@@ -664,7 +784,7 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         paused = false
         if (frame !== null) window.cancelAnimationFrame(frame)
         frame = null
-        syncTopNavPolicy()
+        syncRoutePolicy()
         scrollState = { lastY: currentScrollY(), distance: 0, direction: 0, collapsed: false }
         fullUpdate = layoutDirty = barsDirty = true
         // Foreground rAF delivery can lag behind lifecycle events. Reconcile and
@@ -675,6 +795,12 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
     function destroy() {
         if (destroyed) return
         destroyed = true
+        stripObserver?.disconnect()
+        pendingStrips.clear()
+        for (const photo of eagerPhotos) {
+            if (photo.loading === 'eager') photo.loading = 'lazy'
+        }
+        eagerPhotos.clear()
         resetTaps()
         if (frame !== null) window.cancelAnimationFrame(frame)
         observer?.disconnect()
@@ -684,6 +810,8 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         sidebarTargets.forEach(element => setClass(element, sidebarClass, false))
         bottomBarTargets.forEach(element => element.classList.remove('x-ad-bottom-bar-autohide', 'x-ad-bottom-bar-collapsed'))
         restoreCenter()
+        setLayoutGrid(null)
+        if (autoHideRail) setClass(document.documentElement, 'x-ad-rail-collapsed', false)
         setClass(document.documentElement, 'x-ad-home-layout', previousHomeClass)
         if (options.hide_top_nav) {
             setClass(document.documentElement, 'x-ad-hide-top-nav', previousTopNavClass)
@@ -744,12 +872,12 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         listen(document, 'visibilitychange', resetTaps)
     }
     if (needsUpdates) {
-        syncTopNavPolicy()
+        syncRoutePolicy()
         document.head.appendChild(style)
         flush()
         listen(window, 'resize', refresh)
         listen(window.visualViewport || window, 'resize', () => { layoutDirty = barsDirty = true; schedule() })
-        if (autoHideBottomBar) listen(window, 'scroll', () => { scrollDirty = true; schedule() }, { passive: true })
+        if (autoHideNavigation) listen(window, 'scroll', () => { scrollDirty = true; schedule() }, { passive: true })
         listen(window, 'pageshow', resume)
         listen(window, 'focus', resume)
         listen(window, 'pagehide', pause)
@@ -2393,7 +2521,7 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261214.1'
+const X_SCRIPT_VERSION = '20261214.11'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
 
 async function loadLayoutDiagnosticsSource() {
@@ -2421,6 +2549,11 @@ function splitXOptions(options) {
         video_save_method, enable_image_tools, image_save_method, ...layout } = options
     const media = { enable_video_tools, close_video_panel_on_safari_open, enable_share_menu_download,
         video_save_method, enable_image_tools, image_save_method }
+    // Keep the existing Stash keys while sharing each control across both layouts.
+    layout.hide_bottom_grok ??= layout.hide_nav_grok
+    layout.hide_desktop_sidebar ??= layout.hide_bottom_bar
+    layout.hide_desktop_sidebar_on_scroll ??= layout.hide_bottom_bar_on_scroll
+    layout.hide_desktop_post_button ??= layout.hide_floating_post_button
     const useLayout = Object.values(layout).includes(true)
     const useMedia = enable_video_tools || enable_share_menu_download || enable_image_tools
     if (!useLayout && !useMedia && !enable_layout_diagnostics) return null
@@ -2471,7 +2604,9 @@ function removeAds(document, features, diagnosticSource = null) {
             publicRoutes: ['/home', '/explore'],
             targets: {
                 topNav: navigation.topNav,
-                timelineTabs: "main header.x-page-header-surface [role='tablist']",
+                timelineTabs: navigation.timelineTabs,
+                classicTabs: navigation.classicTabs,
+                classicComposer: navigation.classicComposer,
                 banner: "header[role='banner']",
                 primaryColumn: navigation.primaryColumn,
                 sidebarColumn: navigation.sidebarColumn,
