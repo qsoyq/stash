@@ -7,8 +7,10 @@ const html = `<!doctype html><style>
     .frame { --x-main-column-width: 600px; max-width: 1024px; margin: auto; overflow-x: clip }
     .grid { display: grid; min-width: 0; grid-template-columns: var(--x-main-column-width) minmax(0, 1fr) }
     .outer { grid-template-columns: auto 1fr; justify-content: center }
-    nav { width: 72px }
-    @media (min-width: 1280px) { .frame { max-width: 1280px } nav { width: 256px } }
+    /* Size the whole rail so platform button fonts cannot widen the grid track. */
+    #rail { width: 72px }
+    #account { max-width: 100% }
+    @media (min-width: 1280px) { .frame { max-width: 1280px } #rail { width: 256px } }
     main { min-width: 0; max-width: var(--x-main-column-width) }
     @media (max-width: 1023px) {
         .outer { grid-template-columns: auto minmax(0, var(--x-main-column-width)) }
@@ -16,8 +18,11 @@ const html = `<!doctype html><style>
         aside { display: none }
     }
 </style><div class="group/app-frame frame"><div class="grid outer grid-cols-[auto_minmax(0,var(--x-main-column-width))]">
-    <nav>Home</nav><div class="grid inner grid-cols-[var(--x-main-column-width)]">
-    <main class="max-w-(--x-main-column-width)">Timeline</main><aside>Search</aside>
+    <div class="hidden sm:block"><div id="rail" class="sticky w-(--x-sidebar-expanded)">
+        <div class="[container-name:rail]"><nav><a href="/home">Home</a></nav></div>
+        <button id="account">Account</button>
+    </div></div><div class="grid inner col-start-2 grid-cols-[var(--x-main-column-width)]">
+    <main class="max-w-(--x-main-column-width)"><div class="w-(--x-sidebar-expanded)">Timeline</div></main><aside>Search</aside>
 </div></div></div>`;
 
 module.exports = async function checkDesktop(browser, engine) {
@@ -84,6 +89,26 @@ module.exports = async function checkDesktop(browser, engine) {
         await page.locator('aside').evaluate(el => el.remove());
         await checkBounds(true);
         assert.equal(await page.locator('main').evaluate(el => el.offsetWidth), 600);
+        // The desktop rail survives link replacement during route changes.
+        for (const hide_bottom_bar_on_scroll of [false, true]) {
+            await load({ hide_bottom_bar: true, hide_bottom_bar_on_scroll, enable_custom_layout: true });
+            const checkHidden = async () => {
+                assert.equal(await page.locator('#account').isVisible(), false, 'The entire rail must stay hidden');
+                assert(await page.locator('main div').isVisible(), 'A width variable alone does not identify a rail');
+                assert.deepEqual(await columns(), [936, 344], 'Full hiding must free the left track');
+            };
+            await checkHidden();
+            await page.locator('nav').evaluate(nav => nav.replaceChildren());
+            await checkHidden();
+            await page.locator('nav').evaluate(nav => { nav.innerHTML = '<div><a href="/home">Home</a></div>'; });
+            await checkHidden();
+            await page.setViewportSize({ width: 900, height: 900 });
+            assert.equal(await page.locator('nav a').isVisible(), false, 'Keep narrow desktop navigation hidden');
+            await page.setViewportSize({ width: 1440, height: 900 });
+            await page.evaluate(() => window.__stashXBlocker.destroy());
+            assert(await page.locator('#account').isVisible());
+            assert.deepEqual(await columns(), [600, 424], 'Restore the original left track');
+        }
         assert.deepEqual(errors, []);
         console.log(engine.name() + ': PASS desktop column widths, sidebar collapse, route change and cleanup');
     } finally { await page.close(); }
