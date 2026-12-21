@@ -1164,7 +1164,11 @@ function createXMediaContext(posts, postId) {
             // An unidentified quote is not the outer article's own media.
             return identity && identity.method !== 'media-permalink' ? { scope: quote, ...identity } : null
         }
-        const article = node.closest('article')
+        // New timeline cards can expose the post container as a generic
+        // element with role=article instead of using an <article> element.
+        // Keep both forms in the media ownership walk so single-photo cards
+        // use the same context resolution as their multi-photo siblings.
+        const article = node.closest('article, [role="article"]')
         const frame = article?.parentElement?.closest('[role="link"]')
         const boundary = frame || article
         const scopes = []
@@ -2523,7 +2527,7 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261215.1'
+const X_SCRIPT_VERSION = '20261221.1'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
 
 async function loadLayoutDiagnosticsSource() {
