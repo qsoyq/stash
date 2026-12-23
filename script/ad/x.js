@@ -1823,8 +1823,17 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
             const computed = getComputedStyle(parent)
             const mediaRow = ['flex', 'inline-flex'].includes(computed.display) && computed.flexDirection.startsWith('row') &&
                 !parent.querySelector('[data-testid="tweetText"], time, [data-testid="reply"], [data-testid="like"], [data-testid="quoteTweet"], [data-testid="card.wrapper"]')
-            const children = Array.from(parent.children).filter(child => !child.matches(marker))
-            if (!mediaRow && children.length !== 1 && computed.aspectRatio === 'auto' && !['hidden', 'clip'].includes(computed.overflow)) break
+            // Ignore out-of-flow overlays (such as media badge slots) and hidden
+            // placeholders so single-media wrappers keep climbing out of outer
+            // aspect-ratio or overflow-hidden frames.
+            const children = Array.from(parent.children).filter(child => {
+                if (child === mount) return true
+                if (child.matches(marker)) return false
+                const style = getComputedStyle(child)
+                return !['absolute', 'fixed'].includes(style.position) && style.display !== 'none'
+            })
+            const clips = computed.aspectRatio !== 'auto' || ['hidden', 'clip'].includes(computed.overflow) || ['hidden', 'clip'].includes(computed.overflowY)
+            if (!mediaRow && children.length !== 1 && !clips) break
             mount = parent
         }
         if (mount === scope) scope.appendChild(host)
@@ -2527,7 +2536,7 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261221.1'
+const X_SCRIPT_VERSION = '20261223.1'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
 
 async function loadLayoutDiagnosticsSource() {
