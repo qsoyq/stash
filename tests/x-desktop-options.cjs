@@ -170,7 +170,109 @@ module.exports = async function checkDesktopOptions(browser, engine) {
         await page.waitForFunction(() => !document.querySelector('#composer').offsetHeight);
         await page.evaluate(() => window.__stashXBlocker.destroy());
         await check([]);
+        // SSR TweetDetail embeds both pre-rendered ad articles and serialized Relay payloads.
+        const detailUrl = 'https://x.com/author/status/101';
+        const ssrPayload = {
+            data: {
+                threaded_conversation_with_injections_v2: {
+                    id: 'RankedRepliesProduct-Timeline',
+                    instructions: [
+                        { __typename: 'TimelineClearCache' },
+                        {
+                            __typename: 'TimelineAddEntries',
+                            entries: [
+                                { entry_id: 'tweet-101', content: { __typename: 'TimelineTimelineItem', itemContent: { __typename: 'TimelineTweet', tweet_results: { rest_id: '101' } } } },
+                                {
+                                    entry_id: 'conversationthread-202',
+                                    content: {
+                                        __typename: 'TimelineTimelineModule',
+                                        items: [{
+                                            entry_id: 'conversationthread-202-tweet-202',
+                                            item: { __typename: 'TimelineTimelineItem', itemContent: { __typename: 'TimelineTweet', tweet_results: { rest_id: '202', note: '</script>' } } },
+                                        }],
+                                    },
+                                },
+                                {
+                                    entry_id: 'conversationthread-303',
+                                    content: {
+                                        __typename: 'TimelineTimelineModule',
+                                        items: [{
+                                            entry_id: 'conversationthread-303-promoted-tweet-303-abc',
+                                            item: {
+                                                __typename: 'TimelineTimelineItem',
+                                                itemContent: {
+                                                    __typename: 'TimelineTweet',
+                                                    promotedMetadata: { impression_id: 'abc' },
+                                                    tweet_results: { rest_id: '303' },
+                                                },
+                                            },
+                                        }],
+                                    },
+                                },
+                                {
+                                    entry_id: 'conversationthread-606',
+                                    content: {
+                                        __typename: 'TimelineTimelineModule',
+                                        items: [
+                                            {
+                                                entry_id: 'conversationthread-606-tweet-606',
+                                                item: { __typename: 'TimelineTimelineItem', itemContent: { __typename: 'TimelineTweet', tweet_results: { rest_id: '606' } } },
+                                            },
+                                            {
+                                                entry_id: 'conversationthread-606-promoted-tweet-707-def',
+                                                item: {
+                                                    __typename: 'TimelineTimelineItem',
+                                                    itemContent: {
+                                                        __typename: 'TimelineTweet',
+                                                        promotedMetadata: { impression_id: 'def' },
+                                                        tweet_results: { rest_id: '707' },
+                                                    },
+                                                },
+                                            },
+                                        ],
+                                    },
+                                },
+                            ],
+                        },
+                    ],
+                },
+            },
+        };
+        const serializedRelay = JSON.stringify(JSON.stringify(ssrPayload)).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+        const ssrDetailHtml = `<!doctype html><div class="group/app-frame"><main class="max-w-(--x-main-column-width)"><ul>
+            <li data-index="0"><div id="focal"><article role="none">Focal post</article></div></li>
+            <li data-index="1"><div id="organic-reply" role="article" aria-labelledby="r1-promoted r1-author" data-href="/author/status/202"><article role="none">Organic reply</article></div></li>
+            <li data-index="2"><div id="card-ad" role="article" aria-labelledby="r2-promoted r2-author" data-href="/advertiser/status/303"><article role="none">Ad card 来自 advertiser.example 的广告</article></div></li>
+            <li data-index="3"><div id="label-ad" role="article" aria-labelledby="r3-promoted r3-author" data-href="/sponsor/status/404"><article role="none"><a id="r3-promoted" href="/sponsor">广告</a>Promoted post</article></div></li>
+            <li data-index="4"><div id="quoting-organic" role="article" data-href="/reader/status/505"><article role="none">Commentary<div data-slot="embedded-tweet-frame"><div role="article" data-href="/advertiser/status/303"><a id="rq-promoted" href="/advertiser">广告</a>Quoted ad</div></div></article></div></li>
+            <li data-index="5"><div><div id="mixed-organic" role="article" data-href="/author/status/606"><article role="none">Mixed organic</article></div><div id="mixed-ad" role="article" data-href="/advertiser/status/707"><article role="none">Mixed ad</article></div></div></li>
+        </ul></main></div>
+        <script id="relay-ssr">window.__capturedRelay=null;($R=>{$R[49]={next(v){window.__capturedRelay=v}};return $R[49].next($R[50]={kind:1,requestId:3,key:"hash{\\"focalTweetId\\":\\"101\\"}",result:$R[51]={kind:0,value:${serializedRelay}}})})({});</script>`;
+        body = (await renderX(page, ssrDetailHtml, { block_ads_and_recommendations: true }, detailUrl)).body;
+        await page.goto(detailUrl);
+        for (const id of ['focal', 'organic-reply', 'quoting-organic', 'mixed-organic']) {
+            assert.equal(await page.locator('#' + id).isVisible(), true, id + ' should stay visible');
+        }
+        for (const id of ['card-ad', 'label-ad', 'mixed-ad']) {
+            assert.equal(await page.locator('#' + id).isVisible(), false, id + ' should be hidden');
+        }
+        const cleanedRelay = await page.evaluate(() => JSON.parse(window.__capturedRelay.result.value));
+        const cleanedEntries = cleanedRelay.data.threaded_conversation_with_injections_v2.instructions[1].entries;
+        assert.deepEqual(cleanedEntries.map(e => e.entry_id), ['tweet-101', 'conversationthread-202', 'conversationthread-606']);
+        assert.deepEqual(cleanedEntries[2].content.items.map(i => i.entry_id), ['conversationthread-606-tweet-606']);
+        assert.equal(cleanedEntries[1].content.items[0].item.itemContent.tweet_results.note, '</script>');
+        await page.evaluate(() => window.__stashXBlocker.destroy());
+        for (const id of ['card-ad', 'label-ad', 'mixed-ad']) {
+            assert.equal(await page.locator('#' + id).isVisible(), true, id + ' should restore after destroy');
+        }
+        body = (await renderX(page, ssrDetailHtml, { block_ads_and_recommendations: false, hide_top_nav: true }, detailUrl)).body;
+        await page.goto(detailUrl);
+        for (const id of ['focal', 'organic-reply', 'card-ad', 'label-ad', 'quoting-organic', 'mixed-organic', 'mixed-ad']) {
+            assert.equal(await page.locator('#' + id).isVisible(), true, id + ' should stay visible when ad blocking is off');
+        }
+        const untouchedRelay = await page.evaluate(() => JSON.parse(window.__capturedRelay.result.value));
+        assert.equal(untouchedRelay.data.threaded_conversation_with_injections_v2.instructions[1].entries.length, 4);
         assert.deepEqual(errors, []);
-        console.log(engine.name() + ': PASS modern desktop rail, dock, composer, trends, toggle isolation and detail double-click');
+        console.log(engine.name() + ': PASS modern desktop rail, dock, composer, trends, SSR ads, toggle isolation and detail double-click');
     } finally { await page.close(); }
 };
