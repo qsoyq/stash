@@ -167,7 +167,7 @@ function subscribeXRoute(callback) {
 }
 
 // Injected after the body is available. All external helpers travel with the call.
-function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollState }) {
+function removeAdsCode({ options, navigation, blockedPostIds = [] }, { subscribeXRoute, nextScrollState }) {
     const { homeHeader, classicTabs, classicComposer } = navigation
     const { primaryColumn, sidebarColumn, mobileControls, legacyTopNav, topNav, mobileBottomBar, bottomBar } = navigation
     window.__stashXBlocker?.destroy()
@@ -212,6 +212,11 @@ function removeAdsCode({ options, navigation }, { subscribeXRoute, nextScrollSta
         ['block_ads_and_recommendations', `${sidebarColumn} section:has(> a:is([href='/i/connect_people'], [href^='/i/connect_people?']))`],
         ['block_ads_and_recommendations', `${sidebarColumn} nav:has(a:is([href='/tos'], [href='https://x.com/tos'])):has(a:is([href='/privacy'], [href='https://x.com/privacy']))`],
         ['block_ads_and_recommendations', `${sidebarColumn} :is([data-testid='premium-signup'], [data-testid='super-upsell-UpsellCardRenderProperties'])`],
+        ['block_ads_and_recommendations', `${primaryColumn} [role='article']:not([role='article'] *):not([data-slot='embedded-tweet-frame'] *):has([id$='-promoted']:not([role='article'] [role='article'] *, [data-slot='embedded-tweet-frame'] *))`],
+        ...(Array.isArray(blockedPostIds) ? blockedPostIds
+            .filter(id => typeof id === 'string' && /^\d+$/.test(id))
+            .map(id => ['block_ads_and_recommendations', `${primaryColumn} [role='article'][data-href$='/status/${id}']:not([role='article'] *):not([data-slot='embedded-tweet-frame'] *)`])
+            : []),
     ].filter(([key]) => options[key])
     const style = document.createElement('style')
     style.id = 'x-ad-blocker-style'
@@ -2536,8 +2541,270 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261223.1'
+const X_SCRIPT_VERSION = '20261223.2'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
+const X_SSR_TIMELINE_KEYS = /^(home|home_timeline_urt|user|user_result|user_result_by_screen_name|result|timeline(_v2)?|profile_user_originals_timeline|threaded_conversation_with_injections(_v2)?|explore_page|page_body|explore_sidebar|initial_timeline|timelines|search_by_raw_query|search_timeline|generic_timeline)$/
+const X_SSR_AD_MARKERS = [
+    'promotedMetadata', 'promoted_metadata', 'promoted-tweet-',
+    'for_you_promoted', 'suggest_who_to_follow',
+    'for_you_pinned', 'community_to_join', 'suggest_who_to_subscribe', 'premium-plus-upsell-prompt',
+]
+
+function isPlainObject(value) {
+    return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function extractXPromotedPostId(entry) {
+    if (!isPlainObject(entry)) return null
+    const container = isPlainObject(entry.item) ? entry.item : isPlainObject(entry.content) ? entry.content : entry
+    const content = isPlainObject(container.itemContent) ? container.itemContent
+        : isPlainObject(container.item_content) ? container.item_content
+            : isPlainObject(container.content) ? container.content : container
+    const results = content.tweet_results ?? content.tweetResults
+    const candidate = results?.rest_id
+        ?? results?.result?.rest_id
+        ?? results?.result?.tweet?.rest_id
+        ?? results?.result?.legacy?.id_str
+    if (typeof candidate === 'string' && /^\d+$/.test(candidate)) return candidate
+    const entryId = String(entry.entry_id ?? entry.entryId ?? '')
+    const match = entryId.match(/(?:^|-)promoted-tweet-(\d+)(?:-|$)/)
+    return match ? match[1] : null
+}
+
+function collectXBlockedPostIds(entry, blockedPostIds) {
+    const id = extractXPromotedPostId(entry)
+    if (id) blockedPostIds.add(id)
+    if (Array.isArray(entry?.content?.items)) {
+        for (const item of entry.content.items) {
+            const itemId = extractXPromotedPostId(item)
+            if (itemId) blockedPostIds.add(itemId)
+        }
+    }
+}
+
+function filterXTimelinePayload(payload, blockedPostIds = new Set()) {
+    if (!isPlainObject(payload) || !isPlainObject(payload.data)) return { changed: false, value: payload }
+    const baseBlocked = ['for_you_promoted', 'suggest_who_to_follow']
+    const homeBlocked = [...baseBlocked, 'for_you_pinned', 'community_to_join', 'suggest_who_to_subscribe', 'premium-plus-upsell-prompt']
+
+    function marked(node, blocked) {
+        if (!isPlainObject(node)) return false
+        if (node.promotedMetadata != null || node.promoted_metadata != null) return true
+        const component = node.clientEventInfo?.component ?? node.client_event_info?.component
+        return typeof component === 'string' && blocked.includes(component)
+    }
+
+    function organic(entry, blocked) {
+        if (!isPlainObject(entry)) return true
+        const entryId = String(entry.entry_id ?? entry.entryId ?? '')
+        if (entryId.startsWith('promoted-tweet-')) return false
+        if (marked(entry, blocked)) return false
+        const container = isPlainObject(entry.item) ? entry.item : isPlainObject(entry.content) ? entry.content : entry
+        return ![container, container.itemContent, container.item_content, container.content].some(node => marked(node, blocked))
+    }
+
+    function cleanEntry(entry, blocked) {
+        if (!isPlainObject(entry)) return { keep: true, changed: false, value: entry }
+        if (!organic(entry, blocked)) {
+            collectXBlockedPostIds(entry, blockedPostIds)
+            return { keep: false, changed: true, value: null }
+        }
+        if (Array.isArray(entry.content?.items) && entry.content.items.length > 0) {
+            const kept = []
+            let changed = false
+            for (const item of entry.content.items) {
+                if (organic(item, blocked)) kept.push(item)
+                else {
+                    changed = true
+                    collectXBlockedPostIds(item, blockedPostIds)
+                }
+            }
+            if (!changed) return { keep: true, changed: false, value: entry }
+            if (!kept.length) return { keep: false, changed: true, value: null }
+            return { keep: true, changed: true, value: { ...entry, content: { ...entry.content, items: kept } } }
+        }
+        return { keep: true, changed: false, value: entry }
+    }
+
+    function cleanEntries(list, blocked) {
+        const kept = []
+        let changed = false
+        for (const item of list) {
+            const result = cleanEntry(item, blocked)
+            if (result.changed) changed = true
+            if (result.keep) kept.push(result.value)
+        }
+        return { changed, value: changed ? kept : list }
+    }
+
+    function cleanInstruction(instruction, blocked) {
+        if (!isPlainObject(instruction)) return { keep: true, changed: false, value: instruction }
+        const kind = instruction.type ?? instruction.__typename ?? ''
+        if ((kind === 'TimelineAddEntries' || kind === '') && Array.isArray(instruction.entries)) {
+            const entries = cleanEntries(instruction.entries, blocked)
+            return { keep: true, changed: entries.changed, value: entries.changed ? { ...instruction, entries: entries.value } : instruction }
+        }
+        if (kind === 'TimelineAddToModule') {
+            let current = instruction, changed = false
+            for (const key of ['module_items', 'moduleItems']) {
+                if (!Array.isArray(current[key]) || current[key].length === 0) continue
+                const items = cleanEntries(current[key], blocked)
+                if (!items.changed) continue
+                if (!items.value.length) return { keep: false, changed: true, value: null }
+                current = { ...current, [key]: items.value }
+                changed = true
+            }
+            return { keep: true, changed, value: current }
+        }
+        if (kind === 'TimelineReplaceEntry' || kind === 'TimelinePinEntry') {
+            if (!isPlainObject(instruction.entry)) return { keep: true, changed: false, value: instruction }
+            const entry = cleanEntry(instruction.entry, blocked)
+            if (!entry.changed) return { keep: true, changed: false, value: instruction }
+            if (!entry.keep) return { keep: false, changed: true, value: null }
+            return { keep: true, changed: true, value: { ...instruction, entry: entry.value } }
+        }
+        if (kind === 'TimelineAddToThread') {
+            let current = instruction, changed = false
+            for (const key of ['conversation_thread', 'conversationThread']) {
+                if (!isPlainObject(current[key])) continue
+                const entry = cleanEntry(current[key], blocked)
+                if (!entry.changed) continue
+                if (!entry.keep) return { keep: false, changed: true, value: null }
+                current = { ...current, [key]: entry.value }
+                changed = true
+            }
+            return { keep: true, changed, value: current }
+        }
+        return { keep: true, changed: false, value: instruction }
+    }
+
+    function cleanFeed(node, isHome) {
+        const blocked = isHome ? homeBlocked : baseBlocked
+        const kept = []
+        let changed = false
+        for (const item of node.instructions) {
+            const result = cleanInstruction(item, blocked)
+            if (result.changed) changed = true
+            if (result.keep) kept.push(result.value)
+        }
+        return { changed, value: changed ? { ...node, instructions: kept } : node }
+    }
+
+    function walkTimelines(node, isHome) {
+        if (Array.isArray(node)) {
+            let changed = false
+            const mapped = node.map(item => {
+                const result = walkTimelines(item, isHome)
+                if (result.changed) changed = true
+                return result.value
+            })
+            return { changed, value: changed ? mapped : node }
+        }
+        if (!isPlainObject(node)) return { changed: false, value: node }
+        if (Array.isArray(node.instructions)) return cleanFeed(node, isHome)
+        let changed = false
+        let copy = null
+        for (const [key, value] of Object.entries(node)) {
+            if (!X_SSR_TIMELINE_KEYS.test(key)) continue
+            const result = walkTimelines(value, key === 'home_timeline_urt' || isHome)
+            if (result.changed) {
+                if (!copy) copy = { ...node }
+                copy[key] = result.value
+                changed = true
+            }
+        }
+        return { changed, value: changed ? copy : node }
+    }
+
+    const data = walkTimelines(payload.data, false)
+    return { changed: data.changed, value: data.changed ? { ...payload, data: data.value } : payload }
+}
+
+function escapeInlineScriptJSON(text) {
+    return text
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029')
+}
+
+function findDoubleQuotedStrings(text) {
+    const ranges = []
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i]
+        if (ch === '/' && text[i + 1] === '/') {
+            const end = text.indexOf('\n', i + 2)
+            if (end < 0) break
+            i = end
+        } else if (ch === '/' && text[i + 1] === '*') {
+            const end = text.indexOf('*/', i + 2)
+            if (end < 0) break
+            i = end + 1
+        } else if (ch === "'") {
+            for (i++; i < text.length; i++) {
+                if (text[i] === '\\') i++
+                else if (text[i] === "'" || text[i] === '\n' || text[i] === '\r') break
+            }
+        } else if (ch === '"') {
+            const start = i
+            for (i++; i < text.length; i++) {
+                if (text[i] === '\\') i++
+                else if (text[i] === '\n' || text[i] === '\r') break
+                else if (text[i] === '"') {
+                    ranges.push([start, i + 1])
+                    break
+                }
+            }
+        }
+    }
+    return ranges
+}
+
+function hasXSSRAdCandidate(text) {
+    return text.includes('instructions') && X_SSR_AD_MARKERS.some(marker => text.includes(marker))
+}
+
+function cleanXSSRScripts(document) {
+    const blockedPostIds = new Set()
+    for (const script of document.querySelectorAll('script')) {
+        if (script.hasAttribute('src') || script.matches('[data-stash-x-video], [data-stash-x-layout], [data-layout-config]')) continue
+        const text = script.textContent || ''
+        if (!text || text.length > 4 * 1024 * 1024 || !hasXSSRAdCandidate(text)) continue
+        const trimmed = text.trim()
+        if (trimmed.startsWith('{')) {
+            try {
+                const parsed = JSON.parse(trimmed)
+                const filtered = filterXTimelinePayload(parsed, blockedPostIds)
+                if (filtered.changed) script.textContent = escapeInlineScriptJSON(JSON.stringify(filtered.value))
+                continue
+            } catch (_) { /* Serialized SSR hydration wraps JSON inside JS statements. */ }
+        }
+        const replacements = []
+        for (const [start, end] of findDoubleQuotedStrings(text)) {
+            const raw = text.slice(start, end)
+            if (!hasXSSRAdCandidate(raw)) continue
+            try {
+                const decoded = JSON.parse(raw)
+                if (typeof decoded !== 'string' || !decoded.trim().startsWith('{')) continue
+                const parsed = JSON.parse(decoded)
+                const filtered = filterXTimelinePayload(parsed, blockedPostIds)
+                if (filtered.changed) {
+                    replacements.push([start, end, escapeInlineScriptJSON(JSON.stringify(JSON.stringify(filtered.value)))])
+                }
+            } catch (_) { /* Leave unrelated or malformed string literals untouched. */ }
+        }
+        if (replacements.length) {
+            let output = ''
+            let cursor = 0
+            for (const [start, end, next] of replacements) {
+                output += text.slice(cursor, start) + next
+                cursor = end
+            }
+            script.textContent = output + text.slice(cursor)
+        }
+    }
+    return Array.from(blockedPostIds).slice(0, 100)
+}
 
 async function loadLayoutDiagnosticsSource() {
     try {
@@ -2606,6 +2873,7 @@ function removeAds(document, features, diagnosticSource = null) {
     if (!features) return false
     const container = document.body || document.documentElement
     const navigation = getXNavigationSelectors()
+    const blockedPostIds = features.layout?.block_ads_and_recommendations ? cleanXSSRScripts(document) : []
     if (features.media) injectMedia(document, features.media)
     if (features.diagnostics && !diagnosticSource) {
         addDiagnosticFailureNotice(document, container)
@@ -2639,7 +2907,7 @@ function removeAds(document, features, diagnosticSource = null) {
     if (features.layout) {
         const script = document.createElement('script')
         script.setAttribute('data-stash-x-layout', X_SCRIPT_VERSION)
-        script.textContent = pageCall(removeAdsCode, { options: features.layout, navigation }, { subscribeXRoute, nextScrollState })
+        script.textContent = pageCall(removeAdsCode, { options: features.layout, navigation, blockedPostIds }, { subscribeXRoute, nextScrollState })
         container.appendChild(script)
     }
     return true
