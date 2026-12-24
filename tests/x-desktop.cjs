@@ -8,10 +8,10 @@ const html = `<!doctype html><style>
     .grid { display: grid; min-width: 0; grid-template-columns: var(--x-main-column-width) minmax(0, 1fr) }
     .outer { grid-template-columns: auto 1fr; justify-content: center }
     /* Size the whole rail so platform button fonts cannot widen the grid track. */
-    #rail { width: 72px }
+    #rail { width: 72px; position: sticky; top: 0 }
     #account { max-width: 100% }
     @media (min-width: 1280px) { .frame { max-width: 1280px } #rail { width: 256px } }
-    main { min-width: 0; max-width: var(--x-main-column-width) }
+    main { min-width: 0; max-width: var(--x-main-column-width); min-height: 2400px }
     @media (max-width: 1023px) {
         .outer { grid-template-columns: auto minmax(0, var(--x-main-column-width)) }
         .inner { grid-template-columns: 1fr }
@@ -33,8 +33,8 @@ module.exports = async function checkDesktop(browser, engine) {
     const columns = () => page.evaluate(() => ['main', 'aside'].map(tag => document.querySelector(tag).offsetWidth));
     try {
         let body;
-        const load = async settings => {
-            body = (await renderX(page, html, settings, url)).body;
+        const load = async (settings, markup = html) => {
+            body = (await renderX(page, markup, settings, url)).body;
             await page.goto(url);
         };
         await page.route('**/*', route => route.fulfill({ body, contentType: 'text/html' }));
@@ -109,7 +109,41 @@ module.exports = async function checkDesktop(browser, engine) {
             assert(await page.locator('#account').isVisible());
             assert.deepEqual(await columns(), [600, 424], 'Restore the original left track');
         }
+        // Current X keeps the named rail but no longer marks the app frame.
+        const current = html.replace('group/app-frame ', '').replace('Timeline', '<nav><a href="/home">Home</a></nav>');
+        const rail = page.locator('#rail');
+        const scroll = async y => {
+            await page.evaluate(y => window.scrollTo(0, y), y);
+            await settle();
+            assert.equal(await page.evaluate(() => window.scrollY), y);
+        };
+        await load({ hide_bottom_bar: false, hide_bottom_bar_on_scroll: true }, current);
+        assert(await rail.isVisible());
+        await scroll(240);
+        assert.equal(await rail.isVisible(), false, 'Scrolling down must hide the named rail without an app-frame class');
+        assert.deepEqual(await columns(), [600, 424], 'Scroll hiding must preserve the left track');
+        assert(await page.locator('main nav a').isVisible(), 'A width variable and a home link outside the old frame do not identify a rail');
+        await page.locator('#rail nav').evaluate(nav => { nav.innerHTML = '<div><a href="/home">Home</a></div>'; });
+        assert.equal(await rail.isVisible(), false, 'Replacing links must not reveal the collapsed rail');
+        await scroll(120);
+        assert(await page.locator('#rail nav a').isVisible());
+        await page.locator('#account').focus();
+        await scroll(300);
+        assert(await rail.isVisible(), 'Keep focused navigation accessible');
+        await page.locator('#account').blur();
+        assert.equal(await rail.isVisible(), false);
+        await scroll(0);
+        assert(await rail.isVisible());
+        await load({ hide_bottom_bar: false, hide_bottom_bar_on_scroll: false, hide_top_nav: true }, current);
+        await scroll(240);
+        assert(await rail.isVisible(), 'Respect disabled scroll hiding');
+        await load({ hide_bottom_bar: true, hide_bottom_bar_on_scroll: true }, current);
+        await scroll(240);
+        await scroll(0);
+        assert.equal(await rail.isVisible(), false, 'Full hiding takes precedence even at the top');
+        assert.deepEqual(await columns(), [600, 680], 'Full hiding must free the left track without an app-frame class');
+        assert(await page.locator('main nav a').isVisible());
         assert.deepEqual(errors, []);
-        console.log(engine.name() + ': PASS desktop column widths, sidebar collapse, route change and cleanup');
+        console.log(engine.name() + ': PASS desktop column widths, scroll and full rail hiding, route change and cleanup');
     } finally { await page.close(); }
 };
