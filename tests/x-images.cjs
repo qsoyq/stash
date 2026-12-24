@@ -1,3 +1,4 @@
+const { execFileSync } = require('node:child_process');
 const { renderX } = require('./x-helpers.js');
 const assert = require('node:assert/strict');
 const { readFile, mkdir } = require('node:fs/promises');
@@ -11,7 +12,7 @@ module.exports = async function checkImages(browser, engine, width) {
     page.on('pageerror', error => errors.push(error.message));
     const bitmap = await page.evaluate(() => {
         const canvas = document.createElement('canvas');canvas.width = 320;canvas.height = 240;
-        return ['#247b81', '#a84353', '#386b41', '#60518b'].map((color, index) => {
+        return ['#247b81', '#a84353', '#386b41', '#60518b', '#793632', '#203468'].map((color, index) => {
             const ctx = canvas.getContext('2d');ctx.fillStyle = color;ctx.fillRect(0, 0, 320, 240);
             ctx.fillStyle = '#fff';ctx.font = '30px sans-serif';ctx.fillText(`Image ${index + 1}`, 90, 130);
             return canvas.toDataURL(index === 1 ? 'image/png' : 'image/jpeg').split(',')[1];
@@ -26,12 +27,14 @@ module.exports = async function checkImages(browser, engine, width) {
     const mixed = `<article id="post-910"><div class="timeline"><div class="avatar"></div><div class="post-content"><a href="/u/status/910"><time>Post 910</time></a><div data-testid="tweetText">Timeline post with a photo and a video</div><nav aria-label="Media"><div class="carousel-shell"><div data-testid="ScrollSnap-SwipeableList"><div data-testid="ScrollSnap-List" role="tablist"><div role="presentation">${tiles('910', [1])}</div><div role="presentation"><div data-testid="videoPlayer"><div data-testid="previewInterstitial"><button data-testid="playButton">Play</button></div></div></div></div></div><button class="next" aria-label="Next media">Next</button><span hidden></span></div></nav><div role="group">Reply · Like · Share</div></div></div></article>`;
     const replySingle = '<div role="article" data-href="/u/status/911"><a class="pointer-events-none" href="/u/status/911"></a><article role="none" id="post-911"><div class="timeline"><div class="avatar"></div><div class="reply-body"><div class="reply-header"><a href="/u/status/911"><span>3h</span></a></div><div class="reply-media"><div class="clipped-photo"><div class="photo-inner"><div class="photo-trigger" data-slot="xds-context-menu-trigger"><a class="photo-link" href="/u/status/911/photo/1"><img alt="Reply photo" src="https://pbs.twimg.com/media/img911_1?format=jpg&name=large"></a></div><div class="photo-badge"></div></div></div></div><div class="reply-actions" role="group">Reply · Like · Share</div></div></div></article></div>';
     const data = [tweet('101', [1, 2, 3, 4].map(index => photo('101', index))), tweet('202', [photo('202', 1)]), tweet('404', [{ type: 'video', media_url_https: 'https://pbs.twimg.com/amplify_video_thumb/404/img/poster.jpg' }, photo('404', 2), photo('404', 3)]), tweet('909', [photo('909', 1), photo('909', 2)]), tweet('911', [photo('911', 1)])];
+    const batch = [1, 2, 3, 4, 5, 6];
+    data.push(tweet('6060', batch.map(index => photo('6060', index))));
     // Reused media retains the source permalink even when displayed by another post.
     data[0].media_entities2[0].expanded_url = 'https://x.com/u/status/202/photo/1';
     data[0].media_entities2[0].source_status_id_str = '202';
     const roleArticleSingle = '<div role="article" id="post-808"><a href="/u/status/808">Post 808</a>' + tiles('808', [1]) + '</div>';
     const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:15px -apple-system,sans-serif;margin:0;color:#0f1419;background:white}main{max-width:580px;margin:auto;padding:16px}article,[role=article]{padding:16px 0;border-bottom:1px solid #ddd}.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}.tile{position:relative;aspect-ratio:4/3;overflow:hidden}.tile img{width:100%;height:100%;object-fit:cover}.tile a{position:absolute;inset:0}[data-testid=quoteTweet]{margin:12px;border:1px solid #ccc;padding:8px}</style><script>window.__INITIAL_STATE__=${JSON.stringify({ data })}</script></head><body><main>${article('101', [1, 2, 3, 4], quote)}${article('303', [], '<img src="https://pbs.twimg.com/profile_images/avatar.jpg"><div data-testid="card.wrapper"><img src="https://pbs.twimg.com/media/card?format=jpg&name=small"></div>')}${article('404', [2, 3], '<div data-testid="videoPlayer"><img src="https://pbs.twimg.com/amplify_video_thumb/404/img/poster.jpg"></div>')}${article('505', [1])}${article('707', [1])}${article('606', []).replace('<div class="photos"></div>', '<a href="/u/status/606/photo/1"><img src="https://example.com/foreign.jpg"></a>')}${roleArticleSingle}</main></body></html>`;
-    const layoutHTML = html.replace('</style>', '.timeline{display:flex;gap:12px}.avatar{width:40px;height:40px;border-radius:50%;background:#ddd;flex:none}.post-content{flex:1;min-width:0}.media-row{display:flex;flex-direction:row;align-items:center;justify-content:center}.media-row>.photos{flex:none;width:100%}[data-testid=tweetText]{margin:8px 0}.carousel-shell{position:relative;display:flex;flex-direction:row}.carousel-shell>[data-testid=ScrollSnap-SwipeableList]{width:100%;min-width:0;flex:none}[data-testid=ScrollSnap-List]{display:flex;overflow:auto hidden;scroll-snap-type:x mandatory;gap:4px}[data-testid=ScrollSnap-List]>[role=presentation]{flex:0 0 calc(50% - 2px);scroll-snap-align:start}[data-testid=ScrollSnap-List] .photos{display:block}[data-testid=ScrollSnap-List] [data-testid=videoPlayer]{height:160px;background:#eee}.next{position:absolute;right:0;top:0}.reply-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}.reply-media{display:flex;flex-direction:column;gap:12px}.clipped-photo{position:relative;aspect-ratio:1/1;overflow:hidden}.photo-inner{position:relative;height:100%;width:100%}.photo-trigger,.photo-link{display:block;height:100%;width:100%}.photo-link img{display:block;width:100%;height:100%;object-fit:cover}.photo-badge{position:absolute;left:12px;bottom:12px;z-index:10;display:flex;align-items:center}</style>').replace('</main>', `${timeline}${mixed}${replySingle}</main>`);
+    const layoutHTML = html.replace('</style>', '.timeline{display:flex;gap:12px}.avatar{width:40px;height:40px;border-radius:50%;background:#ddd;flex:none}.post-content{flex:1;min-width:0}.media-row{display:flex;flex-direction:row;align-items:center;justify-content:center}.media-row>.photos{flex:none;width:100%}[data-testid=tweetText]{margin:8px 0}.carousel-shell{position:relative;display:flex;flex-direction:row}.carousel-shell>[data-testid=ScrollSnap-SwipeableList]{width:100%;min-width:0;flex:none}[data-testid=ScrollSnap-List]{display:flex;overflow:auto hidden;scroll-snap-type:x mandatory;gap:4px}[data-testid=ScrollSnap-List]>[role=presentation]{flex:0 0 calc(50% - 2px);scroll-snap-align:start}[data-testid=ScrollSnap-List] .photos{display:block}[data-testid=ScrollSnap-List] [data-testid=videoPlayer]{height:160px;background:#eee}.next{position:absolute;right:0;top:0}.reply-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}.reply-media{display:flex;flex-direction:column;gap:12px}.clipped-photo{position:relative;aspect-ratio:1/1;overflow:hidden}.photo-inner{position:relative;height:100%;width:100%}.photo-trigger,.photo-link{display:block;height:100%;width:100%}.photo-link img{display:block;width:100%;height:100%;object-fit:cover}.photo-badge{position:absolute;left:12px;bottom:12px;z-index:10;display:flex;align-items:center}</style>').replace('</main>', `${timeline}${mixed}${replySingle}${article('6060', batch)}</main>`);
     let rewritten;
     let failThird = false;
     const originals = [];
@@ -44,7 +47,7 @@ module.exports = async function checkImages(browser, engine, width) {
                 originals.push(url.href);
                 if (failThird && index === 3) return route.fulfill({ status: 503, contentType: 'text/html', body: 'Unavailable' });
             }
-            return route.fulfill({ contentType: index === 2 ? 'image/png' : 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: Buffer.from(bitmap[(index - 1) % 4], 'base64') });
+            return route.fulfill({ contentType: index === 2 ? 'image/png' : 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: Buffer.from(bitmap[(index - 1) % bitmap.length], 'base64') });
         });
         await page.route('https://example.com/**', route => route.fulfill({ status: 404, body: '' }));
         await page.route('https://api.x.com/graphql/**', route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: tweet('707', [photo('707', 1)]) }));
@@ -58,8 +61,23 @@ module.exports = async function checkImages(browser, engine, width) {
             if (pathname.startsWith('/i/api/')) return route.fulfill({ json: tweet('707', [photo('707', 1)]) });
             return route.fulfill({ contentType: 'text/html; charset=utf-8', body: rewritten });
         });
+        const folders = engine.name() === 'chromium' && width >= 600;
         await page.addInitScript(() => {
             const activation = navigator.userActivation;
+            // Only replace the OS picker. Chromium performs real file I/O in
+            // an isolated origin-private directory, including stream commits.
+            const folderName = crypto.randomUUID();
+            window.imageDirectory = async () => (await navigator.storage.getDirectory()).getDirectoryHandle(folderName, { create: true });
+            window.picks = [];
+            if (typeof window.showDirectoryPicker === 'function') {
+                window.showDirectoryPicker = async options => {
+                    assertActivation();
+                    window.picks.push(options);
+                    if (window.pickerError) throw new DOMException('Unavailable', window.pickerError);
+                    if (window.holdPicker) await new Promise(resolve => { window.resumePicker = resolve; });
+                    return window.imageDirectory();
+                };
+            }
             window.shared = [];window.copied = [];window.shareFailure = null;window.supportShare = true;window.denyClipboard = false;
             Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: false } });
             Object.defineProperty(navigator, 'canShare', { configurable: true, value: ({ files }) => window.supportShare && files.length > 0 && files.every(file => file instanceof File && /^image\//.test(file.type)) });
@@ -251,31 +269,133 @@ module.exports = async function checkImages(browser, engine, width) {
         assert.deepEqual((await page.evaluate(() => window.shared[0])).map(file => file.name), ['x-101-image-1.jpg', 'x-101-image-2.png', 'x-101-image-3.jpg', 'x-101-image-4.jpg'], 'Image order was lost');
         await page.evaluate(() => { window.supportShare = false; });
         await save().click();
-        await prompt.getByText('此浏览器不支持分享这些图片，可使用浏览器下载。').waitFor();
-        const ready = page.waitForEvent('download');
-        await prompt.getByRole('button', { name: '浏览器下载', exact: true }).click();
-        const fallback = await ready;
-        assert.equal(fallback.suggestedFilename(), 'x-101-image-1.jpg');
-        assert.deepEqual(await readFile(await fallback.path()), Buffer.from(bitmap[0], 'base64'));
+        await prompt.getByText(folders ? '此浏览器不支持分享这些图片，可保存到文件夹或下载 ZIP。' : '此浏览器不支持分享这些图片，可使用浏览器下载。').waitFor();
+        const downloads = [];
+        page.on('download', file => downloads.push(file));
+        const zipButton = () => dialog.getByRole('button', { name: '下载 ZIP', exact: true });
+        async function checkDownload(button, post, indices, zip = false) {
+            const names = indices.map(i => `x-${post}-image-${i}.${i === 2 ? 'png' : 'jpg'}`);
+            const expected = zip ? [`x-${post}-images.zip`] : names;
+            const start = downloads.length;
+            const ready = page.waitForEvent('download', () => downloads.length === start + expected.length);
+            await button.click();
+            await ready;
+            if (zip) {
+                await dialog.getByText(`已请求下载 ZIP，内含 ${indices.length} 张原图。`).waitFor();
+                const archive = await downloads[start].path();
+                const entries = execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8' }).trim().split('\n');
+                assert.deepEqual(entries, names);
+                for (const [i, name] of names.entries()) {
+                    assert.deepEqual(execFileSync('unzip', ['-p', archive, name]), Buffer.from(bitmap[indices[i] - 1], 'base64'));
+                }
+            } else {
+                for (const [i, index] of indices.entries()) {
+                    assert.deepEqual(await readFile(await downloads[start + i].path()), Buffer.from(bitmap[index - 1], 'base64'));
+                }
+            }
+            assert.deepEqual(downloads.slice(start).map(file => file.suggestedFilename()), expected);
+        }
+        async function checkFolder(button, post, indices, collision = false) {
+            const before = downloads.length;
+            await button.click();
+            await dialog.getByText(`已保存 ${indices.length} 张原图到所选文件夹。`).waitFor();
+            const saved = await page.evaluate(async post => {
+                const directory = await window.imageDirectory();
+                const entries = {};
+                for await (const [name, handle] of directory.entries()) {
+                    if (name.startsWith(`x-${post}-`)) entries[name] = Array.from(new Uint8Array(await (await handle.getFile()).arrayBuffer()));
+                }
+                return entries;
+            }, post);
+            const expected = {};
+            if (collision) expected[`x-${post}-image-1.jpg`] = [42];
+            for (const i of indices) {
+                const suffix = collision && i === 1 ? '-2' : '';
+                expected[`x-${post}-image-${i}${suffix}.${i === 2 ? 'png' : 'jpg'}`] = Array.from(Buffer.from(bitmap[i - 1], 'base64'));
+            }
+            assert.deepEqual(Object.keys(saved).sort(), Object.keys(expected).sort());
+            for (const name of Object.keys(expected)) assert.deepEqual(saved[name], expected[name], name);
+            assert.deepEqual(await page.evaluate(() => window.picks.at(-1)), { mode: 'readwrite' });
+            assert.equal(downloads.length, before, 'Folder save also triggered a download');
+        }
+        const beforeFallback = originals.length;
+        if (folders) {
+            await checkFolder(prompt.getByRole('button', { name: '保存到文件夹' }), '101', [1, 2, 3, 4]);
+            await save().click();
+        }
+        if (width >= 600) await checkDownload(zipButton(), '101', [1, 2, 3, 4], true);
+        else await checkDownload(prompt.getByRole('button', { name: '浏览器下载' }), '101', [1, 2, 3, 4]);
+        assert.equal(originals.length, beforeFallback, 'Browser fallback fetched prepared images again');
         await close();
 
         await boot(true, 'browser');
-        await entry('404').click();
-        const downloads = [];
-        const downloadReady = new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => { page.off('download', collect); reject(new Error('Batch downloads missing')); }, 10000);
-            function collect(file) {
-                downloads.push(file);
-                if (downloads.length === 2) { clearTimeout(timeout); page.off('download', collect); resolve(); }
+        if (width >= 600) {
+            await entry('6060').click();
+            if (folders) {
+                assert.equal(await save().getAttribute('aria-label'), '保存全部（6）到文件夹');
+                const beforePicker = originals.length;
+                const beforeDownloads = downloads.length;
+                for (const [error, message] of [['AbortError', '已取消选择文件夹。'], ['NotAllowedError', '无法写入文件夹，请允许访问或下载 ZIP。']]) {
+                    await page.evaluate(error => { window.pickerError = error; }, error);
+                    await save().click();
+                    await dialog.getByText(message).waitFor();
+                    assert(await save().isEnabled() && await zipButton().isEnabled());
+                }
+                assert.equal(originals.length, beforePicker, 'Fetched before folder permission');
+                assert.equal(downloads.length, beforeDownloads, 'Picker cancellation silently downloaded files');
+                await page.evaluate(async () => {
+                    window.pickerError = null;
+                    const directory = await window.imageDirectory();
+                    const existing = await directory.getFileHandle('x-6060-image-1.jpg', { create: true });
+                    const writer = await existing.createWritable();
+                    await writer.write(new Uint8Array([42]));
+                    await writer.close();
+                });
+                await dialog.screenshot({ path: path.join(artifacts, 'desktop-image-folder.png') });
+                await checkFolder(save(), '6060', batch, true);
             }
-            page.on('download', collect);
-        });
-        await save().click();
-        await downloadReady;
-        await dialog.getByText('已请求下载 2 张图片。').waitFor();
+            await checkDownload(zipButton(), '6060', batch, true);
+            await close();
+        }
+        await entry('101').first().click();
+        await dialog.getByRole('checkbox', { name: '选择图片 1', exact: true }).uncheck();
+        await dialog.getByRole('checkbox', { name: '选择图片 3', exact: true }).uncheck();
+        if (folders) {
+            await checkFolder(save(), '101', [2, 4]);
+        } else await checkDownload(save(), '101', [2, 4]);
+        if (width >= 600) await checkDownload(zipButton(), '101', [2, 4], true);
+        await dialog.getByRole('checkbox', { name: '选择图片 4', exact: true }).uncheck();
+        assert.equal(await zipButton().count(), 0);
+        await checkDownload(save(), '101', [2]);
+        await close();
+        await entry('404').click();
+        if (folders) {
+            await page.evaluate(() => { window.holdPicker = true; });
+            await save().click();
+            await page.waitForFunction(() => !!window.resumePicker);
+            assert(await save().isDisabled() && await zipButton().isDisabled());
+            await close();
+            await entry('404').click();
+            await page.evaluate(() => {
+                window.holdPicker = false;
+                window.resumePicker();
+                const create = FileSystemFileHandle.prototype.createWritable;
+                FileSystemFileHandle.prototype.createWritable = function (...args) {
+                    if (this.name === 'x-404-image-3.jpg') throw new DOMException('Denied', 'NotAllowedError');
+                    return create.apply(this, args);
+                };
+            });
+            await save().click();
+            await dialog.getByText('已保存 1/2 张，写入失败。请检查文件夹权限或下载 ZIP。').waitFor();
+            assert(await save().isEnabled());
+            await checkDownload(zipButton(), '404', [2, 3], true);
+        } else {
+            await checkDownload(save(), '404', [2, 3]);
+            if (width < 600) await dialog.getByText('已请求下载 2 张图片。').waitFor();
+            else await dialog.getByText(/若只收到一张/).waitFor();
+            assert.equal(await page.evaluate(() => window.picks.length), 0);
+        }
         assert.equal(await prompt.count(), 0, 'Browser mode offered system share');
-        assert.equal(downloads.length, 2);
-        assert.deepEqual(downloads.map(file => file.suggestedFilename()), ['x-404-image-2.png', 'x-404-image-3.jpg']);
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'hidden' });
         await page.evaluate(() => { document.querySelector('#post-404 a').href = '/u/status/999'; });

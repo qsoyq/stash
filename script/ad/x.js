@@ -1394,12 +1394,12 @@ function createXMediaSaver({ originalFetch, element, shadowHost, iconButton }) {
     }
 
     function clearSavePrompt() {
-        if (savePrompt?.owner?.footer) savePrompt.owner.save.hidden = false
+        if (savePrompt?.owner?.imageActions) savePrompt.owner.imageActions.hidden = false
         savePrompt?.host.remove()
         savePrompt = null
     }
 
-    function offerSystemShare(files, owner = null, kind = '视频') {
+    function offerSystemShare(files, owner = null, kind = '视频', batch = null) {
         const mount = owner?.dialog || document.body
         clearSavePrompt()
         const { host, root } = shadowHost()
@@ -1416,24 +1416,29 @@ function createXMediaSaver({ originalFetch, element, shadowHost, iconButton }) {
         actions.className = 'actions'
         actions.style.marginTop = '8px'
         const share = iconButton('share', '系统分享')
-        const download = iconButton('download', '浏览器下载')
+        const download = iconButton('download', batch?.folder ? '保存到文件夹' : '浏览器下载')
+        const zip = batch && iconButton('download', '下载 ZIP')
         const dismiss = iconButton('close', '关闭保存提示')
         dismiss.className = 'icon'
         dismiss.querySelector('span').hidden = true
         let supported = false
         try { supported = typeof navigator.share === 'function' && navigator.canShare?.({ files }) === true } catch (_) { /* Unsupported file sharing keeps the browser download available. */ }
         share.hidden = !supported
-        status.textContent = supported ? `${kind}已准备好。` : `此浏览器不支持分享这些${kind}，可使用浏览器下载。`
-        actions.append(share, download, dismiss)
+        status.textContent = supported ? `${kind}已准备好。` : batch?.folder
+            ? '此浏览器不支持分享这些图片，可保存到文件夹或下载 ZIP。'
+            : `此浏览器不支持分享这些${kind}，可使用浏览器下载。`
+        actions.append(share, download)
+        if (zip) actions.appendChild(zip)
+        actions.appendChild(dismiss)
         surface.append(status, actions)
         root.appendChild(surface)
         root.addEventListener('click', event => event.stopPropagation())
         root.addEventListener('keydown', event => {
             if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); clearSavePrompt() }
         })
-        if (owner?.footer) {
+        if (owner?.imageActions) {
             host.style.cssText = 'display:block'
-            owner.save.hidden = true
+            owner.imageActions.hidden = true
             owner.footer.appendChild(host)
         } else mount.appendChild(host)
         const current = { host, owner }
@@ -1443,13 +1448,19 @@ function createXMediaSaver({ originalFetch, element, shadowHost, iconButton }) {
             else reportDownloadError(message)
         }
         dismiss.onclick = clearSavePrompt
+        if (zip) zip.onclick = () => {
+            if (!destroyed && savePrompt === current) batch.save('zip')
+        }
         download.onclick = () => {
+            if (destroyed || savePrompt !== current) return
+            if (batch) return batch.save('browser')
             for (const file of files) saveBlob(file, file.name, mount)
             clearSavePrompt()
             notify('已请求浏览器下载。')
         }
         share.onclick = async () => {
             if (share.disabled || destroyed || savePrompt !== current) return
+            if (zip) zip.disabled = true
             share.disabled = download.disabled = dismiss.disabled = true
             try {
                 // Call before any await: iOS requires a fresh user activation.
@@ -1461,6 +1472,7 @@ function createXMediaSaver({ originalFetch, element, shadowHost, iconButton }) {
                 if (destroyed || savePrompt !== current) return
                 status.textContent = error.name === 'AbortError' ? '已取消分享。' : '系统分享未能打开，可重试或使用浏览器下载。'
             } finally {
+                if (zip) zip.disabled = false
                 share.disabled = download.disabled = dismiss.disabled = false
             }
         }
@@ -1585,6 +1597,7 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
         .image-select-all { display:flex; align-items:center; gap:8px; min-height:44px; }
         .image-footer { position:sticky; bottom:0; display:grid; gap:8px; padding:12px 16px; border-top:1px solid light-dark(#eff3f4,#38444d); background:light-dark(#fff,#15202b); }
         .image-footer > .status:empty { display:none; }
+        .image-footer .primary { flex:1 1 auto; }
         [hidden] { display:none !important; }
         @media (max-width:600px) { dialog { margin:auto 0 0; width:100%; max-width:none; max-height:85dvh; padding-bottom:env(safe-area-inset-bottom); border-radius:8px 8px 0 0; } }
         @media (hover:hover) { button:hover,a:hover { background:light-dark(#eff3f4,#273340); } .primary:hover { background:#1a8cd8; } }
@@ -1972,15 +1985,20 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
         status.setAttribute('role', 'status')
         const save = iconButton('download', '保存全部（0）')
         save.className = 'primary'
-        save.onclick = saveImages
+        save.onclick = () => saveImages(options.image_save_method)
+        const zip = iconButton('download', '下载 ZIP')
+        zip.onclick = () => saveImages('zip')
+        const imageActions = element('div')
+        imageActions.className = 'actions'
+        imageActions.append(save, zip)
         const retry = iconButton('retry', '重新读取图片')
         retry.hidden = true
         retry.onclick = readImages
-        footer.append(status, save, retry)
+        footer.append(status, imageActions, retry)
         dialog.append(header, body, footer)
         root.appendChild(dialog)
         document.body.appendChild(host)
-        imagePanel = { host, root, dialog, all, grid, footer, status, save, retry, items: new Map(), selected: new Set(), files: new Map(), post: null, busy: false, signature: '' }
+        imagePanel = { host, root, dialog, all, grid, footer, status, imageActions, save, zip, retry, items: new Map(), selected: new Set(), files: new Map(), post: null, busy: false, signature: '' }
         all.onchange = () => {
             clearSavePrompt()
             for (const [id, item] of imagePanel.items) {
@@ -2008,7 +2026,12 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
         current.all.indeterminate = count > 0 && count < total
         current.all.disabled = current.busy || !total
         for (const item of current.items.values()) item.check.disabled = current.busy
-        const label = `${count === total ? '保存全部' : '保存所选'}（${count}）`
+        const batch = desktopImageBatch(count)
+        current.zip.hidden = !batch
+        current.zip.disabled = current.busy
+        const folder = options.image_save_method === 'browser' && batch && canPickFolder()
+        const label = `${count === total ? '保存全部' : '保存所选'}（${count}）${folder ? '到文件夹' : ''}`
+        current.save.title = label
         current.save.querySelector('span').textContent = label
         current.save.setAttribute('aria-label', label)
         current.save.disabled = current.busy || !count
@@ -2137,50 +2160,189 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
         }
     }
 
-    async function saveImages() {
+    function desktopImageBatch(count) {
+        return count > 1 && !ios && !/Android/i.test(navigator.userAgent) && window.matchMedia('(any-pointer: fine)').matches
+    }
+
+    function canPickFolder() {
+        return typeof window.showDirectoryPicker === 'function'
+    }
+
+    // Probe only the generated names. Never open an existing file for writing.
+    async function newImageFile(directory, filename, signal) {
+        for (let i = 1; i <= 1000; i++) {
+            signal.throwIfAborted()
+            const name = i === 1 ? filename : filename.replace(/\./, `-${i}.`)
+            try {
+                await directory.getFileHandle(name)
+            } catch (error) {
+                if (error.name === 'TypeMismatchError') continue // A folder has this name.
+                if (error.name !== 'NotFoundError') throw error
+                signal.throwIfAborted()
+                const handle = await directory.getFileHandle(name, { create: true })
+                if ((await handle.getFile()).size === 0) return handle
+            }
+        }
+        throw new Error('No unused image filename')
+    }
+
+    async function writeImages(current, directory, files, signal) {
+        let saved = 0
+        try {
+            for (const file of files) {
+                signal.throwIfAborted()
+                current.status.textContent = `正在保存原图 ${saved + 1}/${files.length}…`
+                const handle = await newImageFile(directory, file.name, signal)
+                signal.throwIfAborted()
+                // pipeTo closes the writer on success and aborts it on cancellation.
+                await file.stream().pipeTo(await handle.createWritable(), { signal })
+                saved++
+            }
+            if (!signal.aborted) current.status.textContent = `已保存 ${saved} 张原图到所选文件夹。`
+        } catch (_) {
+            if (!signal.aborted) current.status.textContent = `已保存 ${saved}/${files.length} 张，写入失败。请检查文件夹权限或下载 ZIP。`
+        }
+    }
+
+    // One download avoids desktop browsers blocking subsequent files. ZIP STORE
+    // keeps the originals intact and lets the Blob reuse their existing bytes.
+    async function imageZip(files, signal) {
+        const crcTable = new Uint32Array(256)
+        for (let i = 0; i < crcTable.length; i++) {
+            let value = i
+            for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0)
+            crcTable[i] = value
+        }
+        const parts = [], directory = []
+        const encoder = new TextEncoder()
+        const names = new Set()
+        let offset = 0, directorySize = 0
+        for (const file of files) {
+            let filename = file.name
+            for (let n = 2; names.has(filename); n++) filename = file.name.replace(/\./, `-${n}.`)
+            names.add(filename)
+            const name = encoder.encode(filename)
+            let crc = -1
+            const chunkSize = 1024 * 1024
+            for (let start = 0; start < file.size; start += chunkSize) {
+                const bytes = new Uint8Array(await file.slice(start, start + chunkSize).arrayBuffer())
+                if (signal.aborted) return
+                for (let i = 0; i < bytes.length; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ bytes[i]) & 255]
+            }
+            const date = new Date(file.lastModified)
+            const local = new DataView(new ArrayBuffer(30))
+            local.setUint32(0, 0x04034b50, true)
+            local.setUint16(4, 20, true)
+            local.setUint16(10, date.getHours() << 11 | date.getMinutes() << 5 | date.getSeconds() >> 1, true)
+            local.setUint16(12, (date.getFullYear() - 1980) << 9 | (date.getMonth() + 1) << 5 | date.getDate(), true)
+            local.setUint32(14, ~crc, true)
+            local.setUint32(18, file.size, true)
+            local.setUint32(22, file.size, true)
+            local.setUint16(26, name.length, true)
+            parts.push(local, name, file)
+
+            const entry = new DataView(new ArrayBuffer(46))
+            entry.setUint32(0, 0x02014b50, true)
+            entry.setUint16(4, 20, true)
+            // The central directory repeats the local fields after its version.
+            new Uint8Array(entry.buffer, 6, 26).set(new Uint8Array(local.buffer, 4))
+            entry.setUint32(42, offset, true)
+            directory.push(entry, name)
+            offset += local.byteLength + name.length + file.size
+            directorySize += entry.byteLength + name.length
+        }
+        const end = new DataView(new ArrayBuffer(22))
+        end.setUint32(0, 0x06054b50, true)
+        end.setUint16(8, files.length, true)
+        end.setUint16(10, files.length, true)
+        end.setUint32(12, directorySize, true)
+        end.setUint32(16, offset, true)
+        return new Blob([...parts, ...directory, end], { type: 'application/zip' })
+    }
+
+    async function prepareImages(current, controller, chosen) {
+        for (const url of current.files.keys()) if (!chosen.some(record => record.url === url)) current.files.delete(url)
+        const files = []
+        let failed = 0
+        let total = Array.from(current.files.values()).reduce((sum, file) => sum + file.size, 0)
+        for (const [index, record] of chosen.entries()) {
+            if (controller.signal.aborted || destroyed) return
+            current.status.textContent = `正在准备图片 ${index + 1}/${chosen.length}…`
+            const item = current.items.get(record.id)
+            if (item) item.error.hidden = true
+            try {
+                let file = current.files.get(record.url)
+                if (!file) {
+                    if (record.source === '页面图片') throw new Error('未取得原图数据，请重新读取。')
+                    const blob = await fetchMediaBlob(record.url, controller, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], maxBytes - total, '图片')
+                    if (controller.signal.aborted || destroyed) return
+                    const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }[blob.type]
+                    file = new File([blob], `x-${current.post}-image-${record.index}.${extension}`, { type: blob.type })
+                    total += file.size
+                    current.files.set(record.url, file)
+                }
+                files.push(file)
+            } catch (error) {
+                if (destroyed || !current.dialog.open || current.saveController !== controller) return
+                if (controller.signal.aborted) { current.status.textContent = '图片读取已中止，请重试。'; return }
+                failed++
+                if (item) { item.error.textContent = error.message.startsWith('图片较大') || error.message.startsWith('未取得') ? error.message : '原图读取失败，可重试。'; item.error.hidden = false }
+            }
+        }
+        if (failed) { current.status.textContent = `${failed} 张图片准备失败，请重试或调整选择。`; return }
+        return files
+    }
+
+    async function saveImages(method, preparedFiles) {
         const current = imagePanel
         if (current.busy || !current.selected.size) return
-        const chosen = imageRecords(current.post).filter(record => current.selected.has(record.id))
         const controller = new AbortController()
         current.saveController = controller
         current.busy = true
         updateImageSelection()
         clearSavePrompt()
-        for (const url of current.files.keys()) if (!chosen.some(record => record.url === url)) current.files.delete(url)
-        const files = []
-        let failed = 0
-        let total = Array.from(current.files.values()).reduce((sum, file) => sum + file.size, 0)
         try {
-            for (const [index, record] of chosen.entries()) {
-                if (controller.signal.aborted || destroyed) return
-                current.status.textContent = `正在准备图片 ${index + 1}/${chosen.length}…`
-                const item = current.items.get(record.id)
-                if (item) item.error.hidden = true
+            let directory
+            // Metadata may arrive while the system picker is open. Keep the clicked selection.
+            const chosen = preparedFiles ? null : imageRecords(current.post).filter(record => current.selected.has(record.id))
+            const count = preparedFiles?.length ?? chosen.length
+            if (method === 'browser' && desktopImageBatch(count) && canPickFolder()) {
+                // The picker must run in the click handler, before fetching originals.
                 try {
-                    let file = current.files.get(record.url)
-                    if (!file) {
-                        if (record.source === '页面图片') throw new Error('未取得原图数据，请重新读取。')
-                        const blob = await fetchMediaBlob(record.url, controller, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], maxBytes - total, '图片')
-                        if (controller.signal.aborted || destroyed) return
-                        const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }[blob.type]
-                        file = new File([blob], `x-${current.post}-image-${record.index}.${extension}`, { type: blob.type })
-                        total += file.size
-                        current.files.set(record.url, file)
-                    }
-                    files.push(file)
+                    directory = await window.showDirectoryPicker({ mode: 'readwrite' })
                 } catch (error) {
-                    if (destroyed || !current.dialog.open || current.saveController !== controller) return
-                    if (controller.signal.aborted) { current.status.textContent = '图片读取已中止，请重试。'; return }
-                    failed++
-                    if (item) { item.error.textContent = error.message.startsWith('图片较大') || error.message.startsWith('未取得') ? error.message : '原图读取失败，可重试。'; item.error.hidden = false }
+                    if (!controller.signal.aborted) current.status.textContent = error.name === 'AbortError'
+                        ? '已取消选择文件夹。' : '无法写入文件夹，请允许访问或下载 ZIP。'
+                    return
                 }
+                if (controller.signal.aborted || destroyed) return
             }
-            if (failed) { current.status.textContent = `${failed} 张图片准备失败，请重试或调整选择。`; return }
+            const files = preparedFiles || await prepareImages(current, controller, chosen)
+            if (!files?.length || controller.signal.aborted || destroyed) return
             current.status.textContent = ''
-            if (options.image_save_method === 'system_share') offerSystemShare(files, current, '图片')
-            else {
+            if (method === 'system_share') {
+                const batch = desktopImageBatch(files.length) ? {
+                    folder: canPickFolder(),
+                    save: action => saveImages(action, files),
+                } : null
+                offerSystemShare(files, current, '图片', batch)
+            } else if (directory) {
+                await writeImages(current, directory, files, controller.signal)
+            } else if (method === 'zip') {
+                current.status.textContent = `正在打包 ${files.length} 张原图…`
+                try {
+                    const archive = await imageZip(files, controller.signal)
+                    if (controller.signal.aborted || destroyed) return
+                    saveBlob(archive, `x-${current.post}-images.zip`, current.dialog)
+                    current.status.textContent = `已请求下载 ZIP，内含 ${files.length} 张原图。`
+                } catch (_) {
+                    if (!controller.signal.aborted && !destroyed) current.status.textContent = '打包下载失败，请重试或减少选择。'
+                }
+            } else {
                 for (const file of files) saveBlob(file, file.name, current.dialog)
-                current.status.textContent = `已请求下载 ${files.length} 张图片。`
+                current.status.textContent = desktopImageBatch(files.length)
+                    ? `已请求下载 ${files.length} 张图片。若只收到一张，请允许多文件下载或下载 ZIP。`
+                    : `已请求下载 ${files.length} 张图片。`
             }
         } finally {
             if (current.saveController === controller) {
@@ -2541,7 +2703,7 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261224.1'
+const X_SCRIPT_VERSION = '20261225.1'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
 const X_SSR_TIMELINE_KEYS = /^(home|home_timeline_urt|user|user_result|user_result_by_screen_name|result|timeline(_v2)?|profile_user_originals_timeline|threaded_conversation_with_injections(_v2)?|explore_page|page_body|explore_sidebar|initial_timeline|timelines|search_by_raw_query|search_timeline|generic_timeline)$/
 const X_SSR_AD_MARKERS = [
