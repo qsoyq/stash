@@ -122,6 +122,55 @@ module.exports = async function checkImages(browser, engine, width) {
             assert.equal(await lazy('single'), 1);
             assert.equal(originals.length, 0);
         }
+        if (width < 600) {
+            // Held responses keep download slots busy, so the queue order stays observable.
+            const held = [];
+            let holding = true;
+            const image = { contentType: 'image/jpeg', headers: { 'access-control-allow-origin': '*' }, body: Buffer.from(bitmap[0], 'base64') };
+            const holdRoute = route => holding ? held.push(route) : route.fulfill(image);
+            await page.route('https://pbs.twimg.com/media/hold_*', holdRoute);
+            await page.addInitScript(() => {
+                const decode = HTMLImageElement.prototype.decode;
+                window.decoded = [];
+                HTMLImageElement.prototype.decode = function () { window.decoded.push(this.getAttribute('src')); return decode.call(this); };
+            });
+            const holdSlides = (name, count, offset) => Array.from({ length: count }, (_, i) =>
+                `<a href="/u/status/909/photo/${i + 1}"><img width="320" height="120" loading="${i + offset ? 'lazy' : 'eager'}" src="https://pbs.twimg.com/media/hold_${name}${i + 1}?name=medium"></a>`).join('');
+            const strip = (id, name, count, offset) => `<div class="group/slides" id="${id}" style="display:flex;overflow-x:auto">${holdSlides(name, count, offset)}</div>`;
+            // X renders posts after the page has loaded. #near starts within one screen
+            // below the viewport; #far is several screens away.
+            const queued = '<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body style="margin:0"><article><div id="feed"></div></article></body></html>';
+            const posts = `${strip('first', 'a', 11, 0)}<div style="height:1100px"></div>${strip('near', 'b', 11, 1)}<div style="height:4000px"></div>${strip('far', 'c', 4, 1)}`;
+            const pattern = id => page.locator(`#${id} img`).evaluateAll(images => images.map(i => i.loading[0]).join(''));
+            const until = async (check, message) => {
+                for (let i = 0; i < 100; i++) {
+                    if (await check()) return;
+                    await page.waitForTimeout(50);
+                }
+                throw new Error(message);
+            };
+            rewritten = (await renderX(page, queued, { preload_carousel_images: true, hide_chat_drawer: true })).body;
+            await page.goto('https://x.com/u/status/909');
+            await page.waitForFunction(() => window.__stashXBlocker !== undefined);
+            await page.evaluate(html => { document.getElementById('feed').innerHTML = html; }, posts);
+            await page.waitForFunction(() => document.querySelectorAll('#first img[loading=eager], #near img[loading=eager]').length === 4);
+            await page.waitForTimeout(300);
+            // Three slots: leading slides of both strips go before the tail of the first strip.
+            assert.equal(await pattern('first'), 'eee' + 'l'.repeat(8));
+            assert.equal(await pattern('near'), 'e' + 'l'.repeat(10));
+            assert.equal(await pattern('far'), 'llll');
+            await until(() => held.some(route => route.request().url().includes('hold_a2?')), 'Preloaded slide was not requested');
+            await held.splice(held.findIndex(route => route.request().url().includes('hold_a2?')), 1)[0].fulfill(image);
+            await until(async () => await pattern('near') === 'ee' + 'l'.repeat(9), 'Settled slide did not free a slot');
+            assert.equal(await pattern('first'), 'eee' + 'l'.repeat(8));
+            holding = false;
+            await Promise.all(held.splice(0).map(route => route.fulfill(image)));
+            await page.waitForFunction(() => [...document.querySelectorAll('#first img, #near img')].every(i => i.loading === 'eager' && i.complete && i.naturalWidth));
+            assert.equal(await pattern('far'), 'llll');
+            const decoded = await page.evaluate(() => window.decoded.filter(src => /\/hold_[ab]\d+\?/.test(src)));
+            assert.equal(new Set(decoded).size, 21, 'Preloaded slides were not decoded ahead of swiping');
+            await page.unroute('https://pbs.twimg.com/media/hold_*', holdRoute);
+        }
         const boot = async (enabled, method = 'system_share', videos = false) => {
             rewritten = (await renderX(page, layoutHTML, {
                 enable_image_tools: enabled, image_save_method: method, enable_video_tools: videos,
