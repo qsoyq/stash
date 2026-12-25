@@ -507,10 +507,20 @@ function removeAdsCode({ options, navigation, blockedPostIds = [] }, { subscribe
     }
 
     // Observe the whole strip: slides clipped horizontally never intersect until swiped.
+    // Start one screen early, queue the leading slides of every strip first and
+    // limit parallel downloads so the slides about to be seen keep the bandwidth.
     const stripSelector = '[class~="group/slides"], [data-testid="ScrollSnap-List"]'
     const photoSelector = ':is(a[href*="/photo/"], [data-testid="tweetPhoto"]) img[src^="https://pbs.twimg.com/media/"]'
+    const preloadLead = 3
+    const preloadConcurrency = 3
+    const preloadTimeout = 8000
     const pendingStrips = new Set()
     const eagerPhotos = new Set()
+    const queuedPhotos = new Set()
+    const leadQueue = []
+    const tailQueue = []
+    // Photo → finish callback. Each entry holds one download slot.
+    const loadingPhotos = new Map()
     const stripObserver = preloadPhotos ? new IntersectionObserver(entries => {
         if (paused || destroyed || document.visibilityState === 'hidden') return
         for (const { target, isIntersecting } of entries) {
@@ -519,14 +529,49 @@ function removeAdsCode({ options, navigation, blockedPostIds = [] }, { subscribe
             if (!target.isConnected || !target.matches(stripSelector) || !target.closest('article, [role="article"]')) continue
             const photos = target.querySelectorAll(photoSelector)
             if (photos.length < 2) continue
-            for (const photo of photos) {
-                if (photo.loading !== 'lazy') continue
-                // Keep X's srcset, sizes and browser request priorities intact.
-                photo.loading = 'eager'
-                eagerPhotos.add(photo)
+            photos.forEach((photo, index) => {
+                if (photo.loading !== 'lazy' || queuedPhotos.has(photo) || loadingPhotos.has(photo)) return
+                const queue = index < preloadLead ? leadQueue : tailQueue
+                queue.push(photo)
+                queuedPhotos.add(photo)
+            })
+        }
+        pumpPhotos()
+    }, { rootMargin: '100% 0px' }) : null
+
+    function pumpPhotos() {
+        while (!paused && !destroyed && loadingPhotos.size < preloadConcurrency) {
+            const photo = leadQueue.shift() || tailQueue.shift()
+            if (!photo) return
+            queuedPhotos.delete(photo)
+            if (!photo.isConnected || photo.loading !== 'lazy') continue
+            // Keep X's srcset, sizes and browser request priorities intact.
+            photo.loading = 'eager'
+            eagerPhotos.add(photo)
+            let timer = null
+            const finish = () => {
+                if (loadingPhotos.get(photo) !== finish) return
+                clearTimeout(timer)
+                loadingPhotos.delete(photo)
+                pumpPhotos()
+            }
+            loadingPhotos.set(photo, finish)
+            timer = setTimeout(finish, preloadTimeout)
+            // decode() settles after the download and decoding, so a swipe can paint
+            // the slide at once. Failures and replaced sources only free the slot.
+            if (typeof photo.decode === 'function') {
+                photo.decode().then(finish, finish)
+            } else {
+                photo.addEventListener('load', finish, { once: true })
+                photo.addEventListener('error', finish, { once: true })
             }
         }
-    }) : null
+    }
+
+    function clearPhotoQueue() {
+        leadQueue.length = tailQueue.length = 0
+        queuedPhotos.clear()
+    }
 
     function watchStrips(roots) {
         for (const strip of pendingStrips) {
@@ -537,13 +582,17 @@ function removeAdsCode({ options, navigation, blockedPostIds = [] }, { subscribe
         for (const photo of eagerPhotos) {
             if (!photo.isConnected || photo.loading !== 'eager') eagerPhotos.delete(photo)
         }
+        for (const [photo, finish] of Array.from(loadingPhotos)) {
+            if (!photo.isConnected) finish()
+        }
         for (const root of roots) {
             const strips = find(root, stripSelector)
             const parent = root.parentElement?.closest(stripSelector)
             if (parent) strips.push(parent)
             for (const strip of strips) {
                 if (pendingStrips.has(strip) || !strip.closest('article, [role="article"]')) continue
-                if (!strip.querySelector(photoSelector + '[loading="lazy"]')) continue
+                const waiting = Array.from(strip.querySelectorAll(photoSelector + '[loading="lazy"]'))
+                if (!waiting.some(photo => !queuedPhotos.has(photo))) continue
                 pendingStrips.add(strip)
                 stripObserver.observe(strip)
             }
@@ -779,6 +828,9 @@ function removeAdsCode({ options, navigation, blockedPostIds = [] }, { subscribe
         paused = true
         stripObserver?.disconnect()
         pendingStrips.clear()
+        // Started downloads keep their slots until they settle. Visible strips are
+        // queued again after resume.
+        clearPhotoQueue()
         if (frame !== null) window.cancelAnimationFrame(frame)
         frame = null
         observer?.disconnect()
@@ -804,6 +856,8 @@ function removeAdsCode({ options, navigation, blockedPostIds = [] }, { subscribe
         destroyed = true
         stripObserver?.disconnect()
         pendingStrips.clear()
+        clearPhotoQueue()
+        for (const finish of Array.from(loadingPhotos.values())) finish()
         for (const photo of eagerPhotos) {
             if (photo.loading === 'eager') photo.loading = 'lazy'
         }
@@ -2703,7 +2757,7 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261225.1'
+const X_SCRIPT_VERSION = '20261226.1'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
 const X_SSR_TIMELINE_KEYS = /^(home|home_timeline_urt|user|user_result|user_result_by_screen_name|result|timeline(_v2)?|profile_user_originals_timeline|threaded_conversation_with_injections(_v2)?|explore_page|page_body|explore_sidebar|initial_timeline|timelines|search_by_raw_query|search_timeline|generic_timeline)$/
 const X_SSR_AD_MARKERS = [
