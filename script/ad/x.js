@@ -215,7 +215,7 @@ function removeAdsCode({ options, navigation, blockedPostIds = [] }, { subscribe
         ['block_ads_and_recommendations', `${primaryColumn} [role='article']:not([role='article'] *):not([data-slot='embedded-tweet-frame'] *):has([id$='-promoted']:not([role='article'] [role='article'] *, [data-slot='embedded-tweet-frame'] *))`],
         ...(Array.isArray(blockedPostIds) ? blockedPostIds
             .filter(id => typeof id === 'string' && /^\d+$/.test(id))
-            .map(id => ['block_ads_and_recommendations', `${primaryColumn} [role='article'][data-href$='/status/${id}']:not([role='article'] *):not([data-slot='embedded-tweet-frame'] *)`])
+            .map(id => ['block_ads_and_recommendations', `${primaryColumn} [role='article']:is([data-href$='/status/${id}'], [data-href*='/status/${id}?']):not([role='article'] *):not([data-slot='embedded-tweet-frame'] *)`])
             : []),
     ].filter(([key]) => options[key])
     const style = document.createElement('style')
@@ -2757,9 +2757,9 @@ function startVideoTools(options, { subscribeXRoute, createXMediaStore, observeX
     if (document.readyState !== 'loading') readInitial()
 }
 
-const X_SCRIPT_VERSION = '20261226.1'
+const X_SCRIPT_VERSION = '20261230.1'
 const LAYOUT_DIAGNOSTICS_URL = 'https://raw.githubusercontent.com/qsoyq/stash/main/script/browser/layout-diagnostics.js'
-const X_SSR_TIMELINE_KEYS = /^(home|home_timeline_urt|user|user_result|user_result_by_screen_name|result|timeline(_v2)?|profile_user_originals_timeline|threaded_conversation_with_injections(_v2)?|explore_page|page_body|explore_sidebar|initial_timeline|timelines|search_by_raw_query|search_timeline|generic_timeline)$/
+const X_SSR_TIMELINE_KEYS = /^(home|home_timeline_urt|user|user_result|user_result_by_screen_name|result|timeline(_v2)?|profile_user_originals_timeline|profile_user_replies_timeline|threaded_conversation_with_injections(_v2)?|explore_page|page_body|explore_sidebar|initial_timeline|timelines|search_by_raw_query|search_timeline|generic_timeline)$/
 const X_SSR_AD_MARKERS = [
     'promotedMetadata', 'promoted_metadata', 'promoted-tweet-',
     'for_you_promoted', 'suggest_who_to_follow',
@@ -2781,6 +2781,7 @@ function extractXPromotedPostId(entry) {
         ?? results?.result?.rest_id
         ?? results?.result?.tweet?.rest_id
         ?? results?.result?.legacy?.id_str
+        ?? results?.result?.tweet?.legacy?.id_str
     if (typeof candidate === 'string' && /^\d+$/.test(candidate)) return candidate
     const entryId = String(entry.entry_id ?? entry.entryId ?? '')
     const match = entryId.match(/(?:^|-)promoted-tweet-(\d+)(?:-|$)/)
@@ -2936,6 +2937,38 @@ function filterXTimelinePayload(payload, blockedPostIds = new Set()) {
     return { changed: data.changed, value: data.changed ? { ...payload, data: data.value } : payload }
 }
 
+function filterXSSRPayload(node, blockedPostIds = new Set()) {
+    if (Array.isArray(node)) {
+        let changed = false
+        const mapped = node.map(item => {
+            const result = filterXSSRPayload(item, blockedPostIds)
+            if (result.changed) changed = true
+            return result.value
+        })
+        return { changed, value: changed ? mapped : node }
+    }
+    if (!isPlainObject(node)) return { changed: false, value: node }
+    if (isPlainObject(node.data)) return filterXTimelinePayload(node, blockedPostIds)
+    if (isPlainObject(node.result)) {
+        const value = node.result.value
+        if (isPlainObject(value) && isPlainObject(value.data)) {
+            const filtered = filterXTimelinePayload(value, blockedPostIds)
+            if (filtered.changed) {
+                return { changed: true, value: { ...node, result: { ...node.result, value: filtered.value } } }
+            }
+        } else if (typeof value === 'string' && hasXSSRAdCandidate(value)) {
+            try {
+                const parsed = JSON.parse(value)
+                const filtered = filterXSSRPayload(parsed, blockedPostIds)
+                if (filtered.changed) {
+                    return { changed: true, value: { ...node, result: { ...node.result, value: JSON.stringify(filtered.value) } } }
+                }
+            } catch (_) { /* Leave non-JSON string payloads untouched. */ }
+        }
+    }
+    return { changed: false, value: node }
+}
+
 function escapeInlineScriptJSON(text) {
     return text
         .replace(/</g, '\\u003c')
@@ -2987,10 +3020,10 @@ function cleanXSSRScripts(document) {
         const text = script.textContent || ''
         if (!text || text.length > 4 * 1024 * 1024 || !hasXSSRAdCandidate(text)) continue
         const trimmed = text.trim()
-        if (trimmed.startsWith('{')) {
+        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
             try {
                 const parsed = JSON.parse(trimmed)
-                const filtered = filterXTimelinePayload(parsed, blockedPostIds)
+                const filtered = filterXSSRPayload(parsed, blockedPostIds)
                 if (filtered.changed) script.textContent = escapeInlineScriptJSON(JSON.stringify(filtered.value))
                 continue
             } catch (_) { /* Serialized SSR hydration wraps JSON inside JS statements. */ }
@@ -3001,9 +3034,10 @@ function cleanXSSRScripts(document) {
             if (!hasXSSRAdCandidate(raw)) continue
             try {
                 const decoded = JSON.parse(raw)
-                if (typeof decoded !== 'string' || !decoded.trim().startsWith('{')) continue
-                const parsed = JSON.parse(decoded)
-                const filtered = filterXTimelinePayload(parsed, blockedPostIds)
+                const decodedTrimmed = typeof decoded === 'string' ? decoded.trim() : ''
+                if (!decodedTrimmed.startsWith('{') && !decodedTrimmed.startsWith('[')) continue
+                const parsed = JSON.parse(decodedTrimmed)
+                const filtered = filterXSSRPayload(parsed, blockedPostIds)
                 if (filtered.changed) {
                     replacements.push([start, end, escapeInlineScriptJSON(JSON.stringify(JSON.stringify(filtered.value)))])
                 }
