@@ -10,7 +10,7 @@ function expand(text, values = defaults) {
         return json ? JSON.stringify(values[key]) : String(values[key]);
     });
 }
-const { getXOptions, splitXOptions, nextScrollState, filterXTimelinePayload, LAYOUT_DIAGNOSTICS_URL, X_SCRIPT_VERSION } = xFunctions(source);
+const { getXOptions, splitXOptions, nextScrollState, filterXTimelinePayload, filterXSSRPayload, LAYOUT_DIAGNOSTICS_URL, X_SCRIPT_VERSION } = xFunctions(source);
 const provider = override['script-providers'].x.url;
 assert.match(provider, /^https:\/\/raw\.githubusercontent\.com\/qsoyq\/stash\/.+\/script\/ad\/x\.js(?:\?v=\d{8}\.\d+)?$/);
 assert.equal(LAYOUT_DIAGNOSTICS_URL, provider.replace('/script/ad/x.js', '/script/browser/layout-diagnostics.js'), 'Indirect diagnostic resource uses a different branch');
@@ -281,6 +281,7 @@ for (const [operation, wrap] of [
     ['genericTimelineQuery', instructions => ({ data: { timeline: { timeline: { instructions } } } })],
     ['UserTweetsAndReplies', instructions => ({ data: { user_result: { result: { timeline_v2: { timeline: { instructions } } } } } })],
     ['UserOriginalsTimeline', instructions => ({ data: { user_result_by_screen_name: { result: { profile_user_originals_timeline: { timeline: { instructions } } } } } })],
+    ['UserRepliesTimeline', instructions => ({ data: { user_result_by_screen_name: { result: { profile_user_replies_timeline: { timeline: { instructions } } } } } })],
     ['SearchTimeline', instructions => ({ data: { search_by_raw_query: { search_timeline: { timeline: { instructions } } } } })],
 ]) {
     const payload = instructions => {
@@ -358,6 +359,58 @@ for (const [operation, wrap] of [
     assert.deepEqual(filtered.value.data.threaded_conversation_with_injections_v2.instructions[1].entries.map(e => e.entry_id), ['tweet-101', 'conversationthread-505']);
     assert.deepEqual(Array.from(blocked), ['303']);
     passed += 1;
+
+    // X SSR data-graphql-request-stream embeds a JSON array of stream events with result.value.data.
+    const streamBlocked = new Set();
+    const requestStream = [
+        { kind: 0, requestId: 3, key: 'hash{"focalTweetId":"101"}', name: 'TweetDetail' },
+        { kind: 1, requestId: 2, key: 'viewer{}', result: { kind: 0, value: { data: { viewer: { has_community_memberships: false } } } } },
+        { kind: 1, requestId: 3, key: 'hash{"focalTweetId":"101"}', result: { kind: 0, value: ssrDetail } },
+        {
+            kind: 1,
+            requestId: 4,
+            key: 'search{}',
+            result: {
+                kind: 0,
+                value: {
+                    data: {
+                        search_by_raw_query: {
+                            search_timeline: {
+                                timeline: {
+                                    instructions: [{
+                                        __typename: 'TimelineAddEntries',
+                                        entries: [
+                                            { entry_id: 'tweet-808', content: { itemContent: { tweet_results: { rest_id: '808' } } } },
+                                            {
+                                                entry_id: 'promoted-tweet-909-abc',
+                                                content: {
+                                                    itemContent: {
+                                                        promotedMetadata: { impression_id: 'xyz' },
+                                                        tweet_results: { result: { tweet: { legacy: { id_str: '909' } } } },
+                                                    },
+                                                },
+                                            },
+                                        ],
+                                    }],
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    ];
+    const streamFiltered = filterXSSRPayload(requestStream, streamBlocked);
+    assert.equal(streamFiltered.changed, true);
+    assert.deepEqual(streamFiltered.value[0], requestStream[0]);
+    assert.deepEqual(streamFiltered.value[1], requestStream[1]);
+    assert.deepEqual(streamFiltered.value[2].result.value.data.threaded_conversation_with_injections_v2.instructions[1].entries.map(e => e.entry_id), ['tweet-101', 'conversationthread-505']);
+    assert.deepEqual(streamFiltered.value[3].result.value.data.search_by_raw_query.search_timeline.timeline.instructions[0].entries.map(e => e.entry_id), ['tweet-808']);
+    assert.deepEqual(Array.from(streamBlocked), ['303', '909']);
+    const streamIdempotent = filterXSSRPayload(streamFiltered.value, new Set());
+    assert.equal(streamIdempotent.changed, false);
+    assert.deepEqual(streamIdempotent.value, streamFiltered.value);
+    passed += 2;
 }
 const header = override.http['header-rewrite'][0];
 assert(new RegExp(expand(header).split(' ')[0]).test('https://x.com/home'));

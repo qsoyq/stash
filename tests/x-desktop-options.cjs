@@ -272,6 +272,50 @@ module.exports = async function checkDesktopOptions(browser, engine) {
         }
         const untouchedRelay = await page.evaluate(() => JSON.parse(window.__capturedRelay.result.value));
         assert.equal(untouchedRelay.data.threaded_conversation_with_injections_v2.instructions[1].entries.length, 4);
+
+        // Modern SSR embeds GraphQL responses as JSON arrays inside script[data-graphql-request-stream],
+        // and vanity-domain ad cards omit both [id$='-promoted'] and [id$='-social'].
+        const streamEvents = [
+            { kind: 0, requestId: 3, key: 'hash{"focalTweetId":"101"}', name: 'TweetDetail' },
+            { kind: 1, requestId: 2, key: 'viewer{}', result: { kind: 0, value: { data: { viewer: { id: '1' } } } } },
+            { kind: 1, requestId: 3, key: 'hash{"focalTweetId":"101"}', result: { kind: 0, value: ssrPayload } },
+        ];
+        const serializedStream = JSON.stringify(streamEvents).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+        const streamDetailHtml = `<!doctype html><div class="group/app-frame"><main class="max-w-(--x-main-column-width)"><ul>
+            <li data-index="0"><div id="focal"><article role="none">Focal post</article></div></li>
+            <li data-index="1"><div id="organic-reply" role="article" aria-labelledby="r1-social r1-author" data-href="/author/status/202"><article role="none">Organic reply</article></div></li>
+            <li data-index="2"><div id="prefix-organic" role="article" data-href="/author/status/3030"><article role="none">Prefix organic reply</article></div></li>
+            <li data-index="3"><div id="domain-card-ad" role="article" aria-labelledby="r2-social r2-author" data-href="/LangChain/status/303"><article role="none"><a><div>来自 langchain.com 的广告</div></a></article></div></li>
+            <li data-index="4"><div id="cxt-card-ad" role="article" data-href="/LangChain/status/707?cxt=foo"><article role="none"><a id="r3-social" href="/LangChain">广告</a>Promoted with query</article></div></li>
+            <li data-index="5"><div id="quoting-organic" role="article" data-href="/reader/status/505"><article role="none">Commentary<div data-slot="embedded-tweet-frame"><div role="article" data-href="/LangChain/status/303">Quoted ad</div></div></article></div></li>
+            <li data-index="6"><div id="mixed-organic" role="article" data-href="/author/status/606"><article role="none">Mixed organic</article></div></li>
+        </ul></main></div>
+        <script type="application/json" data-graphql-request-stream>${serializedStream}</script>
+        <script>(function(s){var d=s.previousElementSibling;window.__streamEvents=JSON.parse(d.textContent);d.remove();s.remove();})(document.currentScript)</script>`;
+        await page.setViewportSize({ width: 390, height: 844 });
+        body = (await renderX(page, streamDetailHtml, { block_ads_and_recommendations: true }, detailUrl)).body;
+        await page.goto(detailUrl);
+        for (const id of ['focal', 'organic-reply', 'prefix-organic', 'quoting-organic', 'mixed-organic']) {
+            assert.equal(await page.locator('#' + id).isVisible(), true, 'stream ' + id + ' should stay visible');
+        }
+        for (const id of ['domain-card-ad', 'cxt-card-ad']) {
+            assert.equal(await page.locator('#' + id).isVisible(), false, 'stream ' + id + ' should be hidden');
+        }
+        const cleanedStream = await page.evaluate(() => window.__streamEvents);
+        assert.equal(cleanedStream.length, 3);
+        assert.equal(cleanedStream[0].kind, 0);
+        assert.deepEqual(cleanedStream[1], streamEvents[1]);
+        const cleanedStreamEntries = cleanedStream[2].result.value.data.threaded_conversation_with_injections_v2.instructions[1].entries;
+        assert.deepEqual(cleanedStreamEntries.map(e => e.entry_id), ['tweet-101', 'conversationthread-202', 'conversationthread-606']);
+        assert.deepEqual(cleanedStreamEntries[2].content.items.map(i => i.entry_id), ['conversationthread-606-tweet-606']);
+        assert.equal(cleanedStreamEntries[1].content.items[0].item.itemContent.tweet_results.note, '</script>');
+        body = (await renderX(page, streamDetailHtml, { block_ads_and_recommendations: false, hide_top_nav: true }, detailUrl)).body;
+        await page.goto(detailUrl);
+        for (const id of ['focal', 'organic-reply', 'prefix-organic', 'domain-card-ad', 'cxt-card-ad', 'quoting-organic', 'mixed-organic']) {
+            assert.equal(await page.locator('#' + id).isVisible(), true, 'stream ' + id + ' should stay visible when ad blocking is off');
+        }
+        const untouchedStream = await page.evaluate(() => window.__streamEvents);
+        assert.equal(untouchedStream[2].result.value.data.threaded_conversation_with_injections_v2.instructions[1].entries.length, 4);
         assert.deepEqual(errors, []);
         console.log(engine.name() + ': PASS modern desktop rail, dock, composer, trends, SSR ads, toggle isolation and detail double-click');
     } finally { await page.close(); }
